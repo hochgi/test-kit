@@ -28,10 +28,14 @@ npm install --save-dev @hochgi/test-kit @hochgi/test-kit-s3
 ```
 
 Peer dependencies (consumer must provide): `@aws-sdk/client-s3`.
-`@aws-sdk/s3-request-presigner` is an **optional** peer — it's only needed if
-you use `createProbedPresignerAdapter`. It's a type-only import in this
-package (erased at runtime), so S3-only consumers can omit it; it's marked
+`@aws-sdk/s3-request-presigner` is an **optional** peer, marked
 `peerDependenciesMeta.optional` so npm won't auto-install or warn about it.
+It is loaded lazily (dynamic `import()`) only when a presign call is
+**forwarded** to the real `getSignedUrl`. Importing this package, creating
+either adapter, and settling presign calls with `answer` / `answerWith` /
+`reject` never need it. A forward without it installed rejects the probed
+call with a plain `Error` naming `@aws-sdk/s3-request-presigner` and the
+command, whose `cause` is the original import error.
 
 ## Quick start
 
@@ -92,7 +96,10 @@ const { adapter, probe, close } =
 - `presigner.adapter: { signUrl }` — drop-in replacement for
   `getSignedUrl`.
 - `probe` — `.calls`, `.command(CommandClass)`, `.command(name)`,
-  `.expect.*`, `.drain()`, `.drainAndReject(error)`.
+  `.expect.*`, `.drain()`, `.drainAndReject(error)`,
+  `.drainAndForward()`. Both probes are forwardable
+  (`ForwardableProbe` / `ForwardableSelection` /
+  `ForwardablePendingCall` from `@hochgi/test-kit`).
 - `reset()` (S3 only) — clears the in-memory store; useful between
   tests.
 - `close()` — disposes; `rig.close()` runs it automatically.
@@ -101,7 +108,8 @@ const { adapter, probe, close } =
 
 Every intercepted call can be settled three ways:
 
-- **`forward`** — execute the in-memory backing.
+- **`forward`** — run the real thing behind the seam: the S3 adapter's
+  in-memory backing, or for the presigner the real `getSignedUrl`.
   - `createProbedS3Adapter` supports `PutObject`, `GetObject`,
     `HeadObject`, `DeleteObject`, `DeleteObjects`, `ListObjects`,
     `ListObjectsV2`, `CopyObject`, `GetObjectTagging`,
@@ -118,8 +126,8 @@ Every intercepted call can be settled three ways:
     rollup, and stable UTF-8 byte lexicographic key order across pages
     (matching S3's sort, not JavaScript's UTF-16).
   - `createProbedPresignerAdapter` has no default rule — calls park
-    until the test answers or rejects them. Generating a real signed
-    URL needs real credentials, so `forward` has no backing.
+    until the test settles them. Forwarding is opt-in: see
+    [Forwarding presign calls](#forwarding-presign-calls).
 - **`answerWith((call) => out)`** / **`answer(out)`** — resolve with a
   caller-provided value.
 - **`reject(error)`** — fail the call.
@@ -143,6 +151,90 @@ next.forward();
 await promise;
 ```
 
+## Forwarding presign calls
+
+`always().forward()`, `once().forward()` (on the probe or a selection
+such as `probe.command(PutObjectCommand)`), `pending.forward()` and
+`probe.drainAndForward()` settle a presign call by calling the real
+`getSignedUrl` from `@aws-sdk/s3-request-presigner` with the recorded
+client, the original command instance and the options object, verbatim.
+The probed call resolves with the URL the SDK returns, or rejects with
+the SDK's own error. The kit adds no header or option logic: signing and
+header hoisting are exactly what the SDK decides.
+
+Pass a **real SDK `S3Client` with explicit credentials**. SigV4
+presigning is then offline crypto — no network call:
+
+```typescript
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { parsePresignedUrl } from "@hochgi/test-kit-s3";
+
+const signingClient = new S3Client({
+    region: "us-east-1",
+    credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+});
+
+presigner.probe.always().forward();
+const url = await presigner.adapter.signUrl(
+    signingClient,
+    new PutObjectCommand({ Bucket: "test-bucket", Key: "tenants/42/x.pdf" }),
+    { expiresIn: 900 },
+);
+
+const parsed = parsePresignedUrl(url);
+expect(parsed.key).toBe("tenants/42/x.pdf");
+expect(parsed.expiresIn).toBe(900);
+expect(parsed.credential.accessKeyId).toBe("AKIDEXAMPLE");
+```
+
+Passing the probed S3 adapter's client (`s3.adapter`) to a **forwarded**
+presign call is not supported. It has no credentials, so the SDK would
+run the default credential chain (env vars, `~/.aws`, IMDS), which is
+non-deterministic and can reach the network. It is fine for presign calls
+the test answers or rejects.
+
+**Hoisting.** By default the SDK moves `x-amz-*` headers (for example
+`ChecksumCRC64NVME` → `x-amz-checksum-crc64nvme`) into the query string,
+where they are signed but not listed in `X-Amz-SignedHeaders`. A caller
+that needs one sent as a header passes it in
+`unhoistableHeaders: new Set(["x-amz-checksum-crc64nvme"])`.
+`content-type` is signed only when listed in
+`signableHeaders: new Set(["content-type"])`.
+
+### `parsePresignedUrl`
+
+`parsePresignedUrl(url: string | URL): ParsedPresignedUrl` is a pure,
+dependency-free reader for assertions:
+
+```typescript
+interface ParsedPresignedUrl {
+    readonly bucket: string;
+    readonly key: string;
+    readonly expiresIn: number;
+    readonly signedHeaders: readonly string[];
+    readonly credential: {
+        readonly accessKeyId: string;
+        readonly date: string; // yyyymmdd from the credential scope
+        readonly region: string;
+        readonly service: string;
+    };
+    readonly securityToken: string | undefined;
+    readonly signingDate: string; // raw X-Amz-Date
+    readonly hoisted: Readonly<Record<string, string>>;
+}
+```
+
+- `bucket` / `key` — virtual-hosted when the host is `<bucket>.s3.…` or
+  `<bucket>.s3-…`, otherwise path-style (custom endpoints such as
+  `localhost:4566` or MinIO). Both are percent-decoded.
+- `hoisted` — every `x-amz-*` query parameter except the seven SigV4
+  ones (`X-Amz-Algorithm`, `-Credential`, `-Date`, `-Expires`,
+  `-SignedHeaders`, `-Signature`, `-Security-Token`). The signature is
+  not returned.
+- Throws an `Error` naming the parameter when `X-Amz-Credential`,
+  `X-Amz-Date`, `X-Amz-Expires` or `X-Amz-SignedHeaders` is missing
+  (not a presigned S3 URL) or malformed.
+
 ## Recorded shape
 
 S3 client calls are recorded as `{ commandName, command, input }`:
@@ -152,12 +244,15 @@ S3 client calls are recorded as `{ commandName, command, input }`:
 - `command` — the original command instance.
 - `input` — the command's `input` property.
 
-Presigner calls are recorded as `{ commandName, commandInput, options }`
-at the top level (no nested `input` field):
+Presigner calls are recorded as `{ commandName, commandInput, options, client }`
+at the top level (no nested `input` field). `PresignPendingCall` exposes
+the same fields:
 
 - `commandName: string` — the command constructor name.
 - `commandInput` — the command's input.
 - `options` — presign options (`expiresIn`, etc.).
+- `client: S3Client` — the exact client passed as the first argument of
+  `signUrl` (identity, not a copy).
 
 Querying:
 

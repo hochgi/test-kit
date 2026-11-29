@@ -1448,8 +1448,10 @@ Behavior:
 
 Package: `@hochgi/test-kit-s3` (alongside the S3 client adapter).
 
-The presigner is **not** backed: real signing requires real credentials and
-real AWS semantics, which test-kit does not emulate.
+The presigner records every `signUrl` call and, when a test opts in,
+forwards it to the real `getSignedUrl` from `@aws-sdk/s3-request-presigner`.
+Nothing below `getSignedUrl` is faked and no part of signing is
+reimplemented in the kit.
 
 ```typescript
 export interface PresignerAdapter {
@@ -1460,20 +1462,23 @@ export interface PresignCall {
     readonly commandName: string;
     readonly commandInput: unknown;
     readonly options: RequestPresigningArguments | undefined;
+    /** The exact client passed as the first argument of `signUrl`. */
+    readonly client: S3Client; // type-only import from @aws-sdk/client-s3
 }
 
 export interface PresignPendingCall<TResult = string>
-    extends PendingCallBase<PresignCall, TResult> {
+    extends ForwardablePendingCall<PresignCall, TResult> {
     readonly commandName: string;
     readonly commandInput: unknown;
     readonly options: RequestPresigningArguments | undefined;
+    readonly client: S3Client;
 }
 
-export interface PresignerProbe extends Probe<PresignCall, PresignPendingCall> {
+export interface PresignerProbe extends ForwardableProbe<PresignCall, PresignPendingCall> {
     command<C extends S3CommandConstructor>(
         ctor: C,
-    ): Selection<PresignCall, PresignPendingCall>;
-    command(name: string): Selection<PresignCall, PresignPendingCall>;
+    ): ForwardableSelection<PresignCall, PresignPendingCall>;
+    command(name: string): ForwardableSelection<PresignCall, PresignPendingCall>;
 }
 
 export type ProbedPresignerAdapter = ProbedAdapter<PresignerAdapter, PresignerProbe> & ProbedResource;
@@ -1491,9 +1496,73 @@ export function createProbedPresignerAdapter(
 Behavior:
 
 - No default rule is installed. Presign calls park by default until the
-  test answers or rejects them.
-- Selections do not implement `forward()`; the pending type is not
-  `ForwardablePendingCall`.
+  test answers, rejects or forwards them. Forwarding is opt-in only.
+- `call.client` (on `PresignCall` and `PresignPendingCall`) is the exact
+  client object passed to `signUrl` (identity, not a copy).
+- The probe, its selections and its pending calls are forwardable
+  (`ForwardableProbe` / `ForwardableSelection` / `ForwardablePendingCall`).
+  `always().forward()`, `once().forward()`, `pending.forward()` and
+  `drainAndForward()` call the real `getSignedUrl(client, command, options)`
+  with the recorded client, the original command instance and the same
+  options object (or `undefined`), verbatim. The probed call resolves with
+  the URL `getSignedUrl` returns; a `getSignedUrl` rejection passes through
+  unchanged. The kit adds no header- or option-specific logic.
+- `@aws-sdk/s3-request-presigner` stays an optional peer, loaded with a
+  dynamic `import()` only on forward. Importing the package, creating either
+  adapter, and `answer` / `answerWith` / `reject` do not need it. A forward
+  when it cannot be loaded rejects with a plain `Error` whose message names
+  `@aws-sdk/s3-request-presigner` and the command name, with `cause` set to
+  the import error.
+- Forward needs a real SDK `S3Client` with explicit credentials; SigV4
+  presigning is then offline crypto. Passing the probed S3 adapter's client
+  to a forwarded call is not supported: it has no credentials, so the SDK's
+  default credential chain (env vars, `~/.aws`, IMDS) would run, which is
+  non-deterministic and can reach the network.
+- Hoisting: by default the SDK moves `x-amz-*` headers into the query
+  string, where they are signed but not listed in `X-Amz-SignedHeaders`.
+  Callers that need one sent as a header pass it in `unhoistableHeaders`.
+  `content-type` is signed only when listed in `signableHeaders`.
+
+```typescript
+export interface ParsedPresignedUrl {
+    readonly bucket: string;
+    readonly key: string;
+    readonly expiresIn: number;
+    readonly signedHeaders: readonly string[];
+    readonly credential: {
+        readonly accessKeyId: string;
+        readonly date: string; // yyyymmdd from the credential scope
+        readonly region: string;
+        readonly service: string;
+    };
+    readonly securityToken: string | undefined;
+    readonly signingDate: string; // raw X-Amz-Date, e.g. 20261129T120000Z
+    readonly hoisted: Readonly<Record<string, string>>;
+}
+
+export function parsePresignedUrl(url: string | URL): ParsedPresignedUrl;
+```
+
+`parsePresignedUrl` is pure and dependency-free:
+
+- Virtual-hosted when the host matches `<bucket>.s3[.-]…` (`key` is the
+  whole path); otherwise path-style (`bucket` is the first path segment,
+  `key` the rest, `''` when absent). Custom endpoints parse as path-style.
+  `bucket` and `key` are percent-decoded.
+- `expiresIn` is `X-Amz-Expires` as a number; `signedHeaders` is
+  `X-Amz-SignedHeaders` split on `;` in URL order; `credential` is
+  `X-Amz-Credential` split on `/`; `securityToken` is
+  `X-Amz-Security-Token` or `undefined`; `signingDate` is `X-Amz-Date`.
+- `hoisted` holds every `x-amz-*` query parameter (any case) except the
+  seven SigV4 parameters (`X-Amz-Algorithm`, `X-Amz-Credential`,
+  `X-Amz-Date`, `X-Amz-Expires`, `X-Amz-SignedHeaders`, `X-Amz-Signature`,
+  `X-Amz-Security-Token`, case-insensitive). Keys keep their URL case. The
+  signature is not returned.
+- Throws an `Error` naming the parameter when `X-Amz-Credential`,
+  `X-Amz-Date`, `X-Amz-Expires` or `X-Amz-SignedHeaders` is missing (not a
+  presigned S3 URL), when `X-Amz-Expires` is not a non-negative integer, or
+  when `X-Amz-Credential` does not have five `/`-separated parts. An
+  unparseable string throws the `URL` constructor's error.
 
 ## SQS Adapter API
 

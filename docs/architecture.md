@@ -230,7 +230,8 @@ to do it now).
 ### `@hochgi/test-kit-s3` — S3 client and presigner adapters
 
 Owns both the S3Client adapter (in-memory backing) and the
-presigner adapter (no backing).
+presigner adapter (no backing of its own; opt-in forward to the real
+`getSignedUrl`).
 
 **Module layout:**
 
@@ -240,7 +241,10 @@ presigner adapter (no backing).
 - `s3-client/in-memory-backing.ts`: dispatcher keyed on
   `command.constructor.name`.
 - `presigner/factory.ts`: `createProbedPresignerAdapter(...)`
-  (no backing).
+  (no default rule; forward lazily imports
+  `@aws-sdk/s3-request-presigner` and calls `getSignedUrl`).
+- `presigner/parse-presigned-url.ts`: `parsePresignedUrl(...)`, a pure
+  reader for presigned URLs in assertions.
 - `index.ts`: re-exports.
 
 Two factories live in one package because they share the `S3Call`

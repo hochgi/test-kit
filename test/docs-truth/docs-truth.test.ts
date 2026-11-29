@@ -642,7 +642,7 @@ describe('S3 docs match in-memory backing and recorded call shapes', () => {
     it('S3 and Presign call shapes match source', () => {
         expect(s3Readme).toMatch(/\{\s*commandName,\s*command,\s*input\s*\}/);
         expect(s3Readme).not.toMatch(/\{\s*commandName,\s*command,\s*input,\s*options\s*\}/);
-        expect(s3Readme).toMatch(/\{\s*commandName,\s*commandInput,\s*options\s*\}/);
+        expect(s3Readme).toMatch(/\{\s*commandName,\s*commandInput,\s*options,\s*client\s*\}/);
         expect(s3Readme).not.toMatch(/\{\s*commandInput,\s*options\s*\}\s*=\s*call\.input/);
         expect(s3Readme).toMatch(/commandInput/);
     });

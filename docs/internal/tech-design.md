@@ -1095,9 +1095,11 @@ export function createProbedS3Adapter(
 }
 ```
 
-The presigner adapter is similar but with no backing and no default
-rule. Forward rules and `pending.forward()` are unavailable (the type
-system enforces this; runtime throws if reached via `as any`).
+The presigner adapter is similar but with no default rule: calls park
+until the test settles them. It is forwardable; an explicit forward
+lazily imports `@aws-sdk/s3-request-presigner` and calls the real
+`getSignedUrl(client, command, options)` with the recorded arguments
+verbatim.
 
 ## Rig Implementation
 

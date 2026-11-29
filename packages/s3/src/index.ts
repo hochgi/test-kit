@@ -14,3 +14,6 @@ export type { CreateProbedS3AdapterOptions, ProbedS3Adapter } from './s3-client/
 
 export { createProbedPresignerAdapter } from './presigner/factory.js';
 export type { CreateProbedPresignerAdapterOptions, ProbedPresignerAdapter } from './presigner/factory.js';
+
+export { parsePresignedUrl } from './presigner/parse-presigned-url.js';
+export type { ParsedPresignedUrl } from './presigner/parse-presigned-url.js';
