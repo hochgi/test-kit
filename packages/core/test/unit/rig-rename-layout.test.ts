@@ -249,8 +249,52 @@ function minusLineSignalsVocabularyRename(line: string): boolean {
     return isExportStatement(remainder);
 }
 
+const EXPORTED_DECLARATION =
+    /^export\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:abstract\s+)?(?:interface|type|class|function\*?|const\s+enum|const|let|var|enum|namespace)\s+([A-Za-z_$][\w$]*)/;
+
+/** `export const a = 1, b = 2;` declares several names on one line. */
+function declaresSeveralNames(remainder: string): boolean {
+    return /^export\s+(?:declare\s+)?(?:const|let|var)\s/.test(remainder) && remainder.includes(',');
+}
+
+/**
+ * What a removed export line "is", for matching it against added lines: the
+ * declared name when the line declares exactly one (so editing an `extends`
+ * clause or a signature is not a rename), otherwise the whole statement
+ * (re-exports, `export *`, and multi-name `const`/`let`/`var` declarations
+ * must come back verbatim).
+ */
+function exportIdentity(remainder: string): string {
+    const name = EXPORTED_DECLARATION.exec(remainder)?.[1];
+    return name === undefined || declaresSeveralNames(remainder) ? remainder : `name:${name}`;
+}
+
+function addedExportIdentities(lines: readonly string[]): ReadonlySet<string> {
+    const ids = new Set<string>();
+    for (const line of lines) {
+        if (!line.startsWith('+') || line.startsWith('+++')) {
+            continue;
+        }
+        const remainder = line.slice(1).trim();
+        if (isExportStatement(remainder)) {
+            ids.add(exportIdentity(remainder));
+        }
+    }
+    return ids;
+}
+
+/**
+ * A removed export line signals a rename only when what it exported does not
+ * come back on an added line of the same diff. Changing a declaration while
+ * keeping its exported name (GH-19 widened `PresignerProbe`'s `extends`) is
+ * not a vocabulary rename.
+ */
 function unifiedDiffSignalsVocabularyRename(diff: string): boolean {
-    return diff.split('\n').some(minusLineSignalsVocabularyRename);
+    const lines = diff.split('\n');
+    const added = addedExportIdentities(lines);
+    return lines.some(
+        (line) => minusLineSignalsVocabularyRename(line) && !added.has(exportIdentity(line.slice(1).trim())),
+    );
 }
 
 function nameStatusSignalsVocabularyRename(raw: string): boolean {
@@ -450,6 +494,50 @@ describe('library-vocabulary rename classifier', () => {
         expect(minusLineSignalsVocabularyRename('-export function createHarness(...)')).toBe(true);
         expect(minusLineSignalsVocabularyRename("-export { createRig } from './rig';")).toBe(true);
         expect(minusLineSignalsVocabularyRename("-export * from './types';")).toBe(true);
+    });
+
+    it('a changed declaration that keeps its exported name is not a vocabulary rename', () => {
+        expect(
+            unifiedDiffSignalsVocabularyRename(
+                [
+                    '-export interface PresignerProbe extends Probe<PresignCall, PresignPendingCall> {',
+                    '+export interface PresignerProbe extends ForwardableProbe<PresignCall, PresignPendingCall> {',
+                ].join('\n'),
+            ),
+        ).toBe(false);
+    });
+
+    it('a removed exported name that does not come back is a vocabulary rename', () => {
+        expect(
+            unifiedDiffSignalsVocabularyRename(
+                ['-export function createHarness(options) {', '+export function createRig(options) {'].join('\n'),
+            ),
+        ).toBe(true);
+        expect(unifiedDiffSignalsVocabularyRename('-export interface Harness {')).toBe(true);
+    });
+
+    it('a renamed const enum or a renamed name in a multi-name declaration is a vocabulary rename', () => {
+        expect(
+            unifiedDiffSignalsVocabularyRename(['-export const enum Harness {', '+export const enum Rig {'].join('\n')),
+        ).toBe(true);
+        expect(
+            unifiedDiffSignalsVocabularyRename(
+                ['-export const a = 1, harness = 2;', '+export const a = 1, rig = 2;'].join('\n'),
+            ),
+        ).toBe(true);
+    });
+
+    it('a re-export must come back verbatim', () => {
+        expect(
+            unifiedDiffSignalsVocabularyRename(
+                ["-export { createRig } from './rig';", "+export { createRig } from './rig';"].join('\n'),
+            ),
+        ).toBe(false);
+        expect(
+            unifiedDiffSignalsVocabularyRename(
+                ["-export { createHarness } from './rig';", "+export { createRig } from './rig';"].join('\n'),
+            ),
+        ).toBe(true);
     });
 
     it('a content-free library-source rename is a vocabulary rename', () => {

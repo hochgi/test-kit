@@ -1,11 +1,4 @@
-import type {
-    ForwardablePendingCall,
-    ForwardableProbe,
-    ForwardableSelection,
-    PendingCallBase,
-    Probe,
-    Selection,
-} from '@hochgi/test-kit';
+import type { ForwardablePendingCall, ForwardableProbe, ForwardableSelection } from '@hochgi/test-kit';
 import type { S3Client, ServiceInputTypes } from '@aws-sdk/client-s3';
 import type { RequestPresigningArguments } from '@aws-sdk/types';
 import type { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -53,17 +46,20 @@ export interface PresignCall {
     readonly commandName: string;
     readonly commandInput: unknown;
     readonly options: RequestPresigningArguments | undefined;
+    /** The exact client passed as the first argument of `signUrl` (identity, not a copy). */
+    readonly client: S3Client;
 }
 
-export interface PresignPendingCall<TResult = string> extends PendingCallBase<PresignCall, TResult> {
+export interface PresignPendingCall<TResult = string> extends ForwardablePendingCall<PresignCall, TResult> {
     readonly commandName: string;
     readonly commandInput: unknown;
     readonly options: RequestPresigningArguments | undefined;
+    readonly client: S3Client;
 }
 
-export interface PresignerProbe extends Probe<PresignCall, PresignPendingCall> {
-    command<C extends S3CommandConstructor>(ctor: C): Selection<PresignCall, PresignPendingCall>;
-    command(name: string): Selection<PresignCall, PresignPendingCall>;
+export interface PresignerProbe extends ForwardableProbe<PresignCall, PresignPendingCall> {
+    command<C extends S3CommandConstructor>(ctor: C): ForwardableSelection<PresignCall, PresignPendingCall>;
+    command(name: string): ForwardableSelection<PresignCall, PresignPendingCall>;
 }
 
 export type S3ClientType = S3Client;
