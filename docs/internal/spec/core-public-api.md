@@ -185,6 +185,36 @@ sense lives everywhere else.
 - **THEN** it does not mention `component-testing` together with
   `createHarness`
 
+### Requirement: The do-not-touch guard ignores declarations that keep their exported name
+The library-vocabulary rename classifier in
+`packages/core/test/unit/rig-rename-layout.test.ts` SHALL treat a removed
+`export` line in a package `src/` tree or `examples/` as a rename only when
+what it exported does not come back on an added line of the same diff. For a
+declaration (`interface`, `type`, `class`, `function`, `const`, `let`, `var`,
+`enum`, `namespace`) that is its declared name. For a re-export or
+`export *` it is the whole statement, verbatim. Removed `src/` files and
+`src/` file renames still count as renames, as before.
+
+Rung (GH-19): source + spec. The spec WHEN is "a change renames library vocabulary".
+The old classifier counted any removed export line, so this change (which
+widens the `extends` clause of `PresignerProbe` and `PresignPendingCall`
+and renames nothing) was flagged, and the zone guard then failed on the
+mandated `test/docs-truth` edit.
+
+#### Scenario: a changed declaration that keeps its exported name is not a rename
+- **WHEN** the diff removes `export interface PresignerProbe extends Probe<…> {`
+  and adds `export interface PresignerProbe extends ForwardableProbe<…> {`
+- **THEN** the classifier reports no vocabulary rename
+
+#### Scenario: a removed exported name is still a rename
+- **WHEN** the diff removes `export function createHarness(…)` and adds
+  `export function createRig(…)`, or removes an export with no matching addition
+- **THEN** the classifier reports a vocabulary rename
+
+#### Scenario: a re-export must come back verbatim
+- **WHEN** `export { createHarness } from './rig';` is replaced by `export { createRig } from './rig';`
+- **THEN** the classifier reports a vocabulary rename; re-adding the identical line does not
+
 ### Requirement: Do-not-touch classifier coalesces touches by path
 The do-not-touch classifier SHALL collapse multiple touches that share a
 path into one classification before it decides whether that path
