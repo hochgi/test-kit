@@ -114,9 +114,10 @@ backing. Historical wording that it *replaced* that dependency is allowed.
 `reset()` / `close()` SHALL be documented as operating on that in-memory
 store, not as filesystem operations. `localDirectory` SHALL be documented as
 deprecated and ignored (always `''`). Presigner SHALL be documented as having
-no default rule (calls park). `S3Call` SHALL be `{ commandName, command,
-input }`. `PresignCall` SHALL be `{ commandName, commandInput, options }` at
-the top level (no `input` field). Unsupported forwards SHALL be documented as
+no default rule (calls park), with forwarding to the real `getSignedUrl` as
+opt-in. `S3Call` SHALL be `{ commandName, command, input }`. `PresignCall`
+SHALL be `{ commandName, commandInput, options, client }` at the top level (no
+`input` field). Unsupported forwards SHALL be documented as
 a plain `Error` whose message uses `command`, matching
 `errors.unsupportedForward`.
 
@@ -144,7 +145,8 @@ a plain `Error` whose message uses `command`, matching
 #### Scenario: S3 and Presign call shapes match source
 - **WHEN** `packages/s3/README.md` documents recorded call shapes
 - **THEN** `S3Call` is `{ commandName, command, input }` without `options`,
-  `PresignCall` is `{ commandName, commandInput, options }` at the top level,
+  `PresignCall` is `{ commandName, commandInput, options, client }` at the
+  top level,
   and examples that settle a presign call read `commandInput` / `options`
   from the call itself rather than from `call.input`
 
