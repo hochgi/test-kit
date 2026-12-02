@@ -129,9 +129,13 @@ This applies to the 12 packages that consume core: `bull`, `kafka`, `mock`,
 `pglite-driver` does not consume core and SHALL NOT gain a dependency on it.
 
 Sibling-to-sibling workspace dependencies (`@hochgi/test-kit-sql`,
-`@hochgi/test-kit-pglite-driver`) SHALL be ranged `^2.0.0` and SHALL remain in
-`dependencies`. They are safe there because core is a peer of `sql`, so no
-nested core can appear beneath it.
+`@hochgi/test-kit-pglite-driver`) SHALL be caret ranges on major 2, floored
+at the lowest minor whose surface the dependent package uses, and SHALL
+remain in `dependencies`. Today that is `@hochgi/test-kit-sql` at `^2.0.0`
+and `@hochgi/test-kit-pglite-driver` at `^2.1.0` (the four pg-* packages
+forward `loadDataDir`, which 2.0.x silently ignores). They are safe in
+`dependencies` because core is a peer of `sql`, so no nested core can appear
+beneath it.
 
 `examples/grpc-client` and `examples/pg-drizzle-rls` are private workspace
 **consumers**, not plugins, and each
@@ -155,6 +159,10 @@ nested copy. Two Rig implementations in one process share no probe registry, so 
 - **THEN** no nested `packages/*/node_modules/@hochgi/test-kit` is
   materialized; every consumer resolves through the root symlink into
   `packages/core`
+
+#### Scenario: internal sibling ranges are floored at the minor in use
+- **WHEN** each `packages/*/package.json` is parsed
+- **THEN** every `@hochgi/test-kit-sql` range is `^2.0.0`, every `@hochgi/test-kit-pglite-driver` range is `^2.1.0`, and neither appears in `peerDependencies`
 
 ### Requirement: The two senses of "harness" stay separated
 "Harness" names two unrelated things in this repository: the library's former

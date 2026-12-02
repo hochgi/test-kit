@@ -157,21 +157,30 @@ types as declared in `packages/pg-kysely/src/factory.ts`,
 `packages/pg-sequelize/src/factory.ts`, and
 `packages/pg-drizzle/src/factory.ts`.
 
-#### Scenario: knex factory options include extensions and knexConfig
+#### Scenario: knex factory options include extensions, loadDataDir and knexConfig
 - **WHEN** `CreateProbedKnexAdapterOptions` is documented in
   `docs/api-surface.md`
-- **THEN** it includes optional `extensions` and `knexConfig`
+- **THEN** it includes optional `extensions`, `loadDataDir` and `knexConfig`
 
 #### Scenario: sequelize factory options match source
 - **WHEN** `CreateProbedSequelizeAdapterOptions` and
   `ProbedSequelizeAdapter` are documented in `docs/api-surface.md`
 - **THEN** `bootstrap` is optional; `preBootstrap`, `models`,
-  `SequelizeClass`, `extensions`, and `sequelizeOptions` are documented; and
-  `seed` is `seed(table: string, rows: ReadonlyArray<Record<string, unknown>>)`
+  `SequelizeClass`, `extensions`, `loadDataDir`, and `sequelizeOptions` are
+  documented; and `seed` is
+  `seed(table: string, rows: ReadonlyArray<Record<string, unknown>>)`
 
 #### Scenario: kysely handle documents pglite and notifications
 - **WHEN** `ProbedKyselyAdapter` is documented in `docs/api-surface.md`
 - **THEN** it includes `pglite` and `notifications`
+
+#### Scenario: api-surface lists loadDataDir on every pg factory
+- **WHEN** the `CreateProbed{Kysely,Knex,Sequelize,Drizzle}AdapterOptions` sketches in `docs/api-surface.md` are read
+- **THEN** each contains `loadDataDir?`
+
+#### Scenario: drizzle factory options and handle match source
+- **WHEN** `CreateProbedDrizzleAdapterOptions` and `ProbedDrizzleAdapter` are documented in `docs/api-surface.md`
+- **THEN** their member lists equal those declared in `packages/pg-drizzle/src/factory.ts`, including `loadDataDir?`
 
 ### Requirement: Unshipped HTTP package is not presented as current
 Library docs SHALL NOT present `@hochgi/test-kit-http` as a shipped
