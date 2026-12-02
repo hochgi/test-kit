@@ -281,6 +281,7 @@ sequenceDiagram
 | Journal/reset finding | Documented (issue option (a)); no `reset()` behaviour change | Requested (issue) |
 | One Blob, many instances | Supported; each instance gets its own copy | Source (experiment: insert in A not visible in B) |
 | pg-sequelize "exactly one call" | Relaxed to "only call on `widgets`"; Sequelize's connect-time `pg_type` / `SHOW SERVER_VERSION` calls are current behaviour, unrelated to the load | Source (phase 2 observation on an empty database) |
+| ci-gate `duration.ts` Stryker smoke budget | 180 s → 300 s (sibling `sql` runner test's budget). Core mutation runs every package test and 12 static mutants re-run the suite; main was already at 169 s on Node 22 and the 22 new PGlite tests tipped it over in CI | Source (CI run 46941671411 + local profile: 40 s → 56 s) + sibling precedent |
 | Scenarios that would pass without the feature | Each test first asserts the snapshot was really loaded (marker row; recipe builder inserts `'from-snapshot'` after `migrate()`) | Mechanism (phase 2) |
 
 Doc/code discrepancy noted: the issue says "Without `loadDataDir`, behaviour
