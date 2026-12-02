@@ -5,7 +5,10 @@ Current truth for `@hochgi/test-kit-pg-drizzle`
 `examples/pg-drizzle-rls`.
 
 Folded from the P14 delta, preserved at
-`docs/internal/archive/2026-11-12-P14-pg-drizzle/delta.md` (packet beside it).
+`docs/internal/archive/2026-11-12-P14-pg-drizzle/delta.md` (packet beside it),
+and the GH-30 delta (`loadDataDir`, minor `2.0.0 → 2.1.0`), preserved at
+`docs/internal/archive/2026-12-02-GH-30-pglite-load-data-dir/delta.md`. The
+family-wide `loadDataDir` requirements live in `pglite-driver.md`.
 
 **Semver.** Adds a new published package, `@hochgi/test-kit-pg-drizzle`,
 starting at `2.0.0` (the family major). No existing package's public surface
@@ -32,8 +35,9 @@ exports `createProbedDrizzleAdapter`, the types
 `@hochgi/test-kit-sql` (as `pg-kysely` does).
 
 `createProbedDrizzleAdapter(options)` SHALL accept
-`{ harness, schema?, bootstrap, role?, extensions?, defaultTimeout? }` where
-`bootstrap: (db: PgliteDatabase<TSchema>) => Promise<void>` and resolve to a
+`{ harness, schema?, bootstrap, role?, extensions?, loadDataDir?, defaultTimeout? }`
+where `bootstrap: (db: PgliteDatabase<TSchema>) => Promise<void>` and
+`loadDataDir: Blob | File`, and resolve to a
 `ProbedAdapterWithLifecycle<PgliteDatabase<TSchema>, QueryProbe>` that also
 carries `seed(table, rows)`, `pglite: PgliteHandle` and
 `notifications: PgliteHandle['notifications']`. When `schema` is given, the
@@ -41,8 +45,8 @@ carries `seed(table, rows)`, `pglite: PgliteHandle` and
 
 `drizzle-orm` SHALL be a peer dependency ranged `>=0.30.6 <1`, and
 `@electric-sql/pglite` a peer dependency ranged `^0.3.2`. `@hochgi/test-kit`
-SHALL be a peer at `^2.0.0`; `@hochgi/test-kit-sql` and
-`@hochgi/test-kit-pglite-driver` SHALL be `dependencies` at `^2.0.0`.
+SHALL be a peer at `^2.0.0`; `@hochgi/test-kit-sql` SHALL be a dependency at
+`^2.0.0` and `@hochgi/test-kit-pglite-driver` a dependency at `^2.1.0`.
 
 #### Scenario: factory resolves to the documented handle
 - **WHEN** `createProbedDrizzleAdapter({ harness: rig, bootstrap })` is awaited
@@ -237,9 +241,10 @@ produce calls.
 
 ### Requirement: Lifecycle
 `reset()` SHALL drop all user tables in the `public` schema then re-run
-`bootstrap`. `close()` SHALL dispose the PGlite handle. When `bootstrap`
-throws during construction, the factory SHALL dispose the handle and reject
-with the bootstrap error.
+`bootstrap`, whether or not the adapter was created with `loadDataDir`
+(it never restores the snapshot). `close()` SHALL dispose the PGlite handle.
+When `bootstrap` throws during construction, the factory SHALL dispose the
+handle and reject with the bootstrap error.
 
 #### Scenario: reset empties tables and re-bootstraps
 - **WHEN** rows are seeded and `rig.reset()` is awaited
@@ -252,6 +257,19 @@ with the bootstrap error.
 #### Scenario: bootstrap failure disposes and rethrows
 - **WHEN** `bootstrap` captures the PGlite instance it is handed (`db.$client`) and then rejects with `Error('boom')`
 - **THEN** `createProbedDrizzleAdapter` rejects with that error, and the captured instance's `closed` is `true`
+
+### Requirement: The Drizzle migration journal and reset are documented
+`packages/pg-drizzle/README.md` SHALL state, next to the existing "`bootstrap`
+must be re-runnable from an empty `public` schema" text, that Drizzle's
+migrator keeps its journal in the `drizzle` schema by default, which
+`reset()` does not drop, so after `reset()` a `migrate()` bootstrap sees
+every migration as applied and creates nothing. It SHALL give the two
+remedies: pass `migrationsSchema: 'public'` (the journal is then dropped
+with the tables), or drop the journal schema inside `bootstrap`.
+
+#### Scenario: the recipe survives reset end-to-end
+- **WHEN**, using a one-migration Drizzle fixture under `packages/pg-drizzle/test`, a snapshot is built with `migrate(…, { migrationsFolder, migrationsSchema: 'public' })`, the adapter is created with `loadDataDir: snapshot` and a `bootstrap` running that same `migrate()`, the test seeds a row, and `rig.reset()` is awaited
+- **THEN** the migrated table exists after construction and again after `reset()`, and after `reset()` a select through the probed `adapter` returns no rows
 
 ### Requirement: Notifications on the same instance
 `notifications` SHALL deliver `pg_notify` issued through the probed Drizzle
@@ -349,6 +367,8 @@ sequenceDiagram
 | Driver-error wrapping | Not unwrapped; drizzle ≥ 0.44 surfaces probe rejections and Postgres errors as `DrizzleQueryError` with the original as `cause` | Source (drizzle-orm 0.45.4, observed in phase 2) |
 | Unprobed `$client` members; role wraps plain statements | Documented in README, not routed (Drizzle itself only calls `query`/`transaction`) | Packet ("every other member passes through") + reviewer finding |
 | Initial version | `2.0.0` | core-public-api.md (major 2) |
+| Recipe migration journal (GH-30) | `migrationsSchema: 'public'` in the snapshot builder and `bootstrap`, so `reset()` drops the journal and `migrate()` rebuilds | User choice; verified on PGlite 0.3.16 + drizzle-orm (default `drizzle` schema leaves `public` empty after reset) |
+| Journal/reset finding (GH-30) | Documented (issue option (a)); no `reset()` behaviour change | Requested (issue #30) |
 
 Doc/code discrepancy noted: the packet says `reset()` "truncates"; the shared
 `truncateAllUserTables()` actually `DROP TABLE … CASCADE`s every public user
@@ -363,6 +383,7 @@ table. The code wins, and bootstrap must therefore be re-runnable from empty.
 | Workarounds for PGlite's transaction lock | A parked call in one transaction blocks others (documented) |
 | Probing BEGIN/COMMIT | Commit failures cannot be injected |
 | Streaming / cursors, migration helpers, Prisma | Not available |
+| `reset()` dropping extra schemas such as Drizzle's journal schema (GH-30 option (b)) | Consumers on the default `drizzle` journal schema must follow the documented remedy |
 | Row-shape conversion for `answer()` | Answered values must already be PGlite `Results` in the shape Drizzle expects |
 
 ## Acceptance mapping
@@ -373,3 +394,4 @@ table. The code wins, and bootstrap must therefore be re-runnable from empty.
 4. `test/ci-gate/ci-gate.test.ts` — `pg-drizzle` in the published-packages list (license / publishConfig / LICENSE).
 5. `test/docs-truth/docs-truth.test.ts` — fourteen packages in README / architecture / api-surface inventories; drizzle factory types in api-surface; tsconfig references.
 6. Root `vitest.config.ts` and `tsconfig.json` name both new workspaces (asserted by the workspace-wiring scenario; may live in `test/ci-gate`).
+7. `packages/pg-drizzle/test/integration/load-data-dir.test.ts` plus `packages/pg-drizzle/test/fixtures/snapshot-migrations/` — "the recipe survives reset end-to-end" (GH-30).
