@@ -26,6 +26,14 @@ export interface CreateProbedSequelizeAdapterOptions {
     readonly models?: ReadonlyArray<ModelCtor>;
     readonly SequelizeClass?: SequelizeCtor;
     readonly extensions?: Record<string, unknown>;
+    /**
+     * A data directory to start PGlite from, typically a `Blob` from
+     * `dumpDataDir('none')`. Requires the same PGlite version and `extensions`.
+     * `preBootstrap`, `models` sync and `bootstrap` still run after the load
+     * (and after every `reset()`), so they must be idempotent over the
+     * snapshot's state.
+     */
+    readonly loadDataDir?: Blob | File;
     readonly sequelizeOptions?: Partial<SequelizeOptions>;
     readonly defaultTimeout?: Duration;
 }
@@ -49,7 +57,10 @@ export async function createProbedSequelizeAdapter(
         );
     }
 
-    const handle = await createPgliteHandle({ extensions: options.extensions });
+    const handle = await createPgliteHandle({
+        extensions: options.extensions,
+        loadDataDir: options.loadDataDir,
+    });
 
     let probeRoot: ProbeRoot<QueryCall, QueryPendingCall> | null = null;
     const getRoot = (): ProbeRoot<QueryCall, QueryPendingCall> => {

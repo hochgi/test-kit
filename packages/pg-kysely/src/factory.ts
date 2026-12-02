@@ -8,6 +8,13 @@ export interface CreateProbedKyselyAdapterOptions<DB> {
     readonly harness: Rig;
     readonly bootstrap: (db: Kysely<DB>) => Promise<void>;
     readonly extensions?: Record<string, unknown>;
+    /**
+     * A data directory to start PGlite from, typically a `Blob` from
+     * `dumpDataDir('none')`. Requires the same PGlite version and `extensions`.
+     * Bootstrap still runs after the load (and after every `reset()`), so it
+     * must be idempotent over the snapshot's state.
+     */
+    readonly loadDataDir?: Blob | File;
     readonly defaultTimeout?: Duration;
 }
 
@@ -30,7 +37,10 @@ export type ProbedKyselyAdapter<DB> = ProbedAdapterWithLifecycle<Kysely<DB>, Que
 export async function createProbedKyselyAdapter<DB>(
     options: CreateProbedKyselyAdapterOptions<DB>,
 ): Promise<ProbedKyselyAdapter<DB>> {
-    const handle = await createPgliteHandle({ extensions: options.extensions });
+    const handle = await createPgliteHandle({
+        extensions: options.extensions,
+        loadDataDir: options.loadDataDir,
+    });
 
     // The SqlDriver / probeRoot are wired via a getter so the dialect can
     // reference probeRoot before it's constructed (canonical pattern).

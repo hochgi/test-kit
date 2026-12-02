@@ -649,11 +649,25 @@ describe('S3 docs match in-memory backing and recorded call shapes', () => {
 });
 
 describe('pg factory types in api-surface match source', () => {
-    it('knex factory options include extensions and knexConfig', () => {
+    it('api-surface lists loadDataDir on every pg factory', () => {
+        for (const name of [
+            'CreateProbedKyselyAdapterOptions',
+            'CreateProbedKnexAdapterOptions',
+            'CreateProbedSequelizeAdapterOptions',
+            'CreateProbedDrizzleAdapterOptions',
+        ]) {
+            const body = declarationBody(apiSurface, name);
+            expect(body, `${name} declaration must exist in docs/api-surface.md`).toBeDefined();
+            expect(declaredMembers(body ?? ''), `${name} sketch must list loadDataDir?`).toContain('loadDataDir?');
+        }
+    });
+
+    it('knex factory options include extensions, loadDataDir and knexConfig', () => {
         const optionsStart = apiSurface.indexOf('export type CreateProbedKnexAdapterOptions');
         expect(optionsStart, 'CreateProbedKnexAdapterOptions declaration must exist').toBeGreaterThan(-1);
         const options = apiSurface.slice(optionsStart, optionsStart + 800);
         expect(options).toMatch(/extensions\?/);
+        expect(options).toMatch(/loadDataDir\?/);
         expect(options).toMatch(/knexConfig\?/);
         const handleStart = apiSurface.indexOf('export type ProbedKnexAdapter');
         expect(handleStart, 'ProbedKnexAdapter declaration must exist').toBeGreaterThan(-1);
@@ -670,6 +684,7 @@ describe('pg factory types in api-surface match source', () => {
         expect(options).toMatch(/models\?/);
         expect(options).toMatch(/SequelizeClass\?/);
         expect(options).toMatch(/extensions\?/);
+        expect(options).toMatch(/loadDataDir\?/);
         expect(options).toMatch(/sequelizeOptions\?/);
         const handleStart = apiSurface.indexOf('export type ProbedSequelizeAdapter');
         expect(handleStart, 'ProbedSequelizeAdapter declaration must exist').toBeGreaterThan(-1);
@@ -694,6 +709,7 @@ describe('pg factory types in api-surface match source', () => {
             'defaultTimeout?',
             'extensions?',
             'harness',
+            'loadDataDir?',
             'role?',
             'schema?',
         ]);

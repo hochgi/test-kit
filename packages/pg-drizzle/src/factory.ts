@@ -15,7 +15,8 @@ export interface CreateProbedDrizzleAdapterOptions<TSchema extends Record<string
     /**
      * Runs once at construction and again after every `reset()`, on an
      * unprobed maintenance Drizzle over the same PGlite, as the owner role.
-     * Must be re-runnable from an empty `public` schema.
+     * Must be re-runnable from an empty `public` schema and, with
+     * `loadDataDir`, idempotent over the snapshot's state.
      */
     readonly bootstrap: (db: PgliteDatabase<TSchema>) => Promise<void>;
     /**
@@ -24,6 +25,13 @@ export interface CreateProbedDrizzleAdapterOptions<TSchema extends Record<string
      */
     readonly role?: string;
     readonly extensions?: Record<string, unknown>;
+    /**
+     * A data directory to start PGlite from, typically a `Blob` from
+     * `dumpDataDir('none')`. Requires the same PGlite version and `extensions`.
+     * Bootstrap still runs after the load (and after every `reset()`), so it
+     * must be idempotent over the snapshot's state.
+     */
+    readonly loadDataDir?: Blob | File;
     readonly defaultTimeout?: Duration;
 }
 
@@ -40,7 +48,10 @@ export type ProbedDrizzleAdapter<TSchema extends Record<string, unknown> = Recor
 export async function createProbedDrizzleAdapter<TSchema extends Record<string, unknown> = Record<string, never>>(
     options: CreateProbedDrizzleAdapterOptions<TSchema>,
 ): Promise<ProbedDrizzleAdapter<TSchema>> {
-    const handle = await createPgliteHandle({ extensions: options.extensions });
+    const handle = await createPgliteHandle({
+        extensions: options.extensions,
+        loadDataDir: options.loadDataDir,
+    });
 
     // The probed client is built before the probe root it records into, so it
     // reaches the root through this closure; no query runs before construction ends.

@@ -19,7 +19,16 @@ const repoRoot = path.join(fileURLToPath(new URL('.', import.meta.url)), '..', '
 const packagesDir = path.join(repoRoot, 'packages');
 
 const CORE = '@hochgi/test-kit';
-const SIBLINGS = ['@hochgi/test-kit-sql', '@hochgi/test-kit-pglite-driver'] as const;
+/**
+ * Each sibling range is floored at the lowest minor the dependents use
+ * (delta GH-30: the pg-* packages forward `loadDataDir`, which
+ * pglite-driver 2.0.x silently ignores).
+ */
+const SIBLING_RANGES = {
+    '@hochgi/test-kit-sql': '^2.0.0',
+    '@hochgi/test-kit-pglite-driver': '^2.1.0',
+} as const;
+const SIBLINGS = Object.keys(SIBLING_RANGES) as ReadonlyArray<keyof typeof SIBLING_RANGES>;
 
 /** The 12 packages the deltas name as consumers of core. */
 const CORE_CONSUMERS = [
@@ -106,15 +115,15 @@ describe('Scenario: core is a peer, never a direct dependency', () => {
     });
 });
 
-describe('Scenario: internal sibling ranges admit 2.0.0', () => {
-    it('every @hochgi/test-kit-sql / @hochgi/test-kit-pglite-driver range is ^2.0.0', () => {
+describe('Scenario: internal sibling ranges are floored at the minor in use', () => {
+    it('every @hochgi/test-kit-sql range is ^2.0.0 and every @hochgi/test-kit-pglite-driver range is ^2.1.0', () => {
         const offenders: string[] = [];
         for (const dir of dirs) {
             const parsed = manifests.get(dir);
             for (const block of ['dependencies', 'devDependencies', 'peerDependencies'] as const) {
                 for (const sibling of SIBLINGS) {
                     const range = parsed?.[block]?.[sibling];
-                    if (range !== undefined && range !== '^2.0.0') {
+                    if (range !== undefined && range !== SIBLING_RANGES[sibling]) {
                         offenders.push(`packages/${dir} ${block}.${sibling} = ${range}`);
                     }
                 }

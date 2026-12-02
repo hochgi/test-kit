@@ -90,6 +90,7 @@ const { adapter, probe, seed, reset, close } =
         bootstrap,        // optional; runs after sync()
         preBootstrap,     // optional; runs before sync(), useful for CREATE EXTENSION
         extensions,       // optional PGlite extensions
+        loadDataDir,      // optional data directory; see "Start from a snapshot"
         sequelizeOptions, // optional; merged into the internal config
     });
 ```
@@ -121,6 +122,56 @@ const db = await rig.attach(
     }),
 );
 ```
+
+## Start from a snapshot
+
+Booting PGlite is the slow part of each adapter. To skip it, build a data
+directory once per test file and pass it as `loadDataDir`. Every adapter
+still gets its own fresh PGlite.
+
+```typescript
+import { PGlite } from "@electric-sql/pglite";
+
+// Once per test file (module scope): boot, create the schema, dump.
+let snapshot: Promise<Blob> | undefined;
+function schemaSnapshot(): Promise<Blob> {
+    snapshot ??= (async () => {
+        const pg = new PGlite();
+        await pg.exec("CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, name VARCHAR NOT NULL)");
+        const blob = await pg.dumpDataDir("none");
+        await pg.close();
+        return blob;
+    })();
+    return snapshot;
+}
+
+// Per test: a fresh, isolated PGlite that starts with the schema in place.
+const db = await rig.attach(
+    createProbedSequelizeAdapter({
+        harness: rig,
+        loadDataDir: await schemaSnapshot(),
+        bootstrap: async (s) => {
+            await s.query("CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, name VARCHAR NOT NULL)");
+        },
+    }),
+);
+```
+
+1. `dumpDataDir("none")` (uncompressed) loads faster than `"gzip"`.
+2. One `Blob` can seed any number of instances. Each gets its own copy, so
+   tests stay isolated.
+3. The snapshot must come from the same PGlite version and the same
+   `extensions` as the instances that load it.
+4. `preBootstrap`, `models` sync and `bootstrap` still run after the load
+   and after every `reset()`. They must be idempotent over the snapshot's
+   state, not only over an empty `public` schema (for example,
+   `CREATE TABLE IF NOT EXISTS`).
+
+`reset()` does not restore the snapshot. It drops the user tables and enum
+types in `public` and re-runs `preBootstrap`, `models` sync and `bootstrap`.
+
+For a Drizzle `migrate()` version of this recipe, see
+[`@hochgi/test-kit-pg-drizzle`](../pg-drizzle/README.md#start-from-a-snapshot).
 
 ## How it works
 

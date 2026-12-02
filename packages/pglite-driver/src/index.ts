@@ -59,6 +59,10 @@ export interface PgliteHandle {
     close(): Promise<void>;
 }
 
+/**
+ * Options forwarded to `new PGlite`. Only `extensions` and `loadDataDir`
+ * reach PGlite; with neither given, the handle starts from an empty database.
+ */
 export interface CreatePgliteHandleOptions {
     /**
      * PGlite extensions to load at construction. Pass extension objects from
@@ -66,13 +70,36 @@ export interface CreatePgliteHandleOptions {
      * via `CREATE EXTENSION IF NOT EXISTS "..."`.
      */
     readonly extensions?: Record<string, unknown>;
+    /**
+     * A data directory to start from, typically a `Blob` from
+     * `dumpDataDir('none')` of another PGlite built with the same PGlite
+     * version and the same `extensions`. Each handle gets its own copy, so one
+     * `Blob` can seed any number of handles.
+     */
+    readonly loadDataDir?: PGliteOptions['loadDataDir'];
+}
+
+/**
+ * Build the `new PGlite` argument. Keys are only set when given, and with
+ * neither option the result is `undefined`, as PGlite received before
+ * `loadDataDir` existed.
+ */
+function toPgliteOptions(options?: CreatePgliteHandleOptions): PGliteOptions | undefined {
+    const pgliteOptions: PGliteOptions = {};
+    if (options?.extensions) {
+        // Callers pass extension objects from `@electric-sql/pglite/contrib/*`;
+        // the public option is typed loosely so pg-* packages need not name
+        // PGlite's `Extensions` type.
+        pgliteOptions.extensions = options.extensions as PGliteOptions['extensions'];
+    }
+    if (options?.loadDataDir !== undefined) {
+        pgliteOptions.loadDataDir = options.loadDataDir;
+    }
+    return Object.keys(pgliteOptions).length > 0 ? pgliteOptions : undefined;
 }
 
 export async function createPgliteHandle(options?: CreatePgliteHandleOptions): Promise<PgliteHandle> {
-    const pgliteOptions: PGliteOptions | undefined = options?.extensions
-        ? ({ extensions: options.extensions } as PGliteOptions)
-        : undefined;
-    const pglite = new PGlite(pgliteOptions);
+    const pglite = new PGlite(toPgliteOptions(options));
     await pglite.waitReady;
 
     const maintenance: PgliteHandle['maintenance'] = {

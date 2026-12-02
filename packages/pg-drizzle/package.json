@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit-pg-drizzle",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Probe-driven Drizzle adapter backed by PGlite",
   "keywords": [
     "testing",
@@ -58,7 +58,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@hochgi/test-kit-pglite-driver": "^2.0.0",
+    "@hochgi/test-kit-pglite-driver": "^2.1.0",
     "@hochgi/test-kit-sql": "^2.0.0"
   },
   "peerDependencies": {

@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit-pg-sequelize",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Probe-driven Sequelize adapter backed by PGlite",
   "keywords": [
     "testing",
@@ -60,7 +60,7 @@
   "dependencies": {
     "@electric-sql/pglite": "^0.3.2",
     "@middle-management/pglite-pg-adapter": "^0.0.4",
-    "@hochgi/test-kit-pglite-driver": "^2.0.0",
+    "@hochgi/test-kit-pglite-driver": "^2.1.0",
     "@hochgi/test-kit-sql": "^2.0.0"
   },
   "peerDependencies": {
