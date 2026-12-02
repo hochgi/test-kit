@@ -73,12 +73,25 @@ Supply DDL raw or via Drizzle's `migrate()`; no migration helper ships.
 `bootstrap` runs again after every `reset()`, so it must be re-runnable from
 an empty `public` schema.
 
+With `migrate()` as `bootstrap`, watch the migration journal. Drizzle's
+migrator keeps it in the `drizzle` schema by default, and `reset()` does not
+drop that schema. After `reset()`, `migrate()` sees every migration as
+applied and creates nothing, so your tables are gone. Either pass
+`migrationsSchema: "public"` (the journal is then dropped with the tables),
+or drop the journal schema inside `bootstrap` before calling `migrate()`.
+
 ## What the adapter returns
 
 ```typescript
 const { adapter, probe, seed, reset, close, pglite, notifications } =
-    await createProbedDrizzleAdapter({ harness: rig, schema, bootstrap, role, extensions, defaultTimeout });
+    await createProbedDrizzleAdapter({
+        harness: rig, schema, bootstrap, role, extensions, loadDataDir, defaultTimeout,
+    });
 ```
+
+Options besides `harness` and `bootstrap` are optional. `extensions` loads
+PGlite extensions. `loadDataDir` starts PGlite from a data directory (see
+[Start from a snapshot](#start-from-a-snapshot)).
 
 - `adapter: PgliteDatabase<TSchema>` — inject this into production wiring.
   With `schema`, the relational `adapter.query.<table>` API is available.
@@ -99,6 +112,54 @@ const { adapter, probe, seed, reset, close, pglite, notifications } =
 
 If `bootstrap` throws, the factory disposes PGlite and rejects with that
 error.
+
+## Start from a snapshot
+
+Booting PGlite is the slow part of each adapter. To skip it, build a
+migrated data directory once per test file and pass it as `loadDataDir`.
+Every adapter still gets its own fresh PGlite.
+
+```typescript
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+
+// Once per test file (module scope): boot, migrate, dump.
+let snapshot: Promise<Blob> | undefined;
+function migratedSnapshot(): Promise<Blob> {
+    snapshot ??= (async () => {
+        const pg = new PGlite();
+        await migrate(drizzle(pg), { migrationsFolder, migrationsSchema: "public" });
+        const blob = await pg.dumpDataDir("none");
+        await pg.close();
+        return blob;
+    })();
+    return snapshot;
+}
+
+// Per test: a fresh, isolated PGlite that starts already migrated.
+const db = await rig.attach(
+    createProbedDrizzleAdapter({
+        harness: rig,
+        schema,
+        loadDataDir: await migratedSnapshot(),
+        bootstrap: (maintenance) => migrate(maintenance, { migrationsFolder, migrationsSchema: "public" }),
+    }),
+);
+```
+
+1. `dumpDataDir("none")` (uncompressed) loads faster than `"gzip"`.
+2. One `Blob` can seed any number of instances. Each gets its own copy, so
+   tests stay isolated.
+3. The snapshot must come from the same PGlite version and the same
+   `extensions` as the instances that load it.
+4. `bootstrap` still runs after the load and after every `reset()`. It must
+   be idempotent over the snapshot's state, not only over an empty `public`
+   schema. `migrate()` with `migrationsSchema: "public"` is: over the
+   snapshot it applies nothing, and after `reset()` it rebuilds everything.
+
+`reset()` does not restore the snapshot. It drops the user tables in
+`public` and re-runs `bootstrap`.
 
 ## Programming queries
 

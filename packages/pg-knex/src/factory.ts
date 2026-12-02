@@ -14,6 +14,13 @@ export interface CreateProbedKnexAdapterOptions {
     readonly harness: Rig;
     readonly bootstrap: (knex: Knex) => Promise<void>;
     readonly extensions?: Record<string, unknown>;
+    /**
+     * A data directory to start PGlite from, typically a `Blob` from
+     * `dumpDataDir('none')`. Requires the same PGlite version and `extensions`.
+     * Bootstrap still runs after the load (and after every `reset()`), so it
+     * must be idempotent over the snapshot's state.
+     */
+    readonly loadDataDir?: Blob | File;
     readonly knexConfig?: Partial<Knex.Config>;
     readonly defaultTimeout?: Duration;
 }
@@ -23,7 +30,10 @@ export type ProbedKnexAdapter = ProbedAdapterWithLifecycle<Knex, QueryProbe> & {
 };
 
 export async function createProbedKnexAdapter(options: CreateProbedKnexAdapterOptions): Promise<ProbedKnexAdapter> {
-    const handle = await createPgliteHandle({ extensions: options.extensions });
+    const handle = await createPgliteHandle({
+        extensions: options.extensions,
+        loadDataDir: options.loadDataDir,
+    });
 
     let probeRoot: ProbeRoot<QueryCall, QueryPendingCall> | null = null;
     const getRoot = (): ProbeRoot<QueryCall, QueryPendingCall> => {

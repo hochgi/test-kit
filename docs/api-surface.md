@@ -11,7 +11,8 @@ Test-kit ships as a small family of packages:
 - `@hochgi/test-kit`: generic probe engine, `Selection` / `RuleBuilder` /
   `Expectations`, `Clock`, `Rig`, shared types.
 - `@hochgi/test-kit-pglite-driver`: shared PGlite lifecycle helper
-  (`createPgliteHandle`). Published; used by the `pg-*` packages.
+  (`createPgliteHandle({ extensions?, loadDataDir? })`). Published; used by
+  the `pg-*` packages.
 - `@hochgi/test-kit-mock`: Proxy-based programmable mock adapters.
 - `@hochgi/test-kit-sql`: shared `QueryProbe` surface and `SqlDriver` seam.
 - `@hochgi/test-kit-pg-kysely`: Kysely + PGlite backed adapter.
@@ -1105,6 +1106,7 @@ export type CreateProbedKyselyAdapterOptions<DB> = {
     readonly harness: Rig;
     readonly bootstrap: (db: Kysely<DB>) => Promise<void>;
     readonly extensions?: Record<string, unknown>;
+    readonly loadDataDir?: Blob | File;
     readonly defaultTimeout?: Duration;
 };
 
@@ -1121,6 +1123,7 @@ export type CreateProbedKnexAdapterOptions = {
     readonly harness: Rig;
     readonly bootstrap: (knex: Knex) => Promise<void>;
     readonly extensions?: Record<string, unknown>;
+    readonly loadDataDir?: Blob | File;
     readonly knexConfig?: Partial<Knex.Config>;
     readonly defaultTimeout?: Duration;
 };
@@ -1141,6 +1144,7 @@ export type CreateProbedSequelizeAdapterOptions = {
     readonly models?: ReadonlyArray<ModelCtor>;
     readonly SequelizeClass?: SequelizeCtor;
     readonly extensions?: Record<string, unknown>;
+    readonly loadDataDir?: Blob | File;
     readonly sequelizeOptions?: Partial<SequelizeOptions>;
     readonly defaultTimeout?: Duration;
 };
@@ -1156,6 +1160,7 @@ export interface CreateProbedDrizzleAdapterOptions<TSchema extends Record<string
     readonly bootstrap: (db: PgliteDatabase<TSchema>) => Promise<void>;
     readonly role?: string;
     readonly extensions?: Record<string, unknown>;
+    readonly loadDataDir?: Blob | File;
     readonly defaultTimeout?: Duration;
 }
 
@@ -1192,10 +1197,13 @@ and the `reset`/`close` lifecycle. What differs:
    `addModels`) supply schema instead. An empty `models` array does not
    count; vanilla `sequelize`'s constructor is not sufficient.
 3. The `seed` helper's input shape (typed for the ORM's idiom).
-4. Adapter-specific construction options: Kysely and Knex `extensions`;
-   Knex `knexConfig`; Sequelize `preBootstrap`, `models`,
-   `SequelizeClass`, `extensions`, and `sequelizeOptions`; Drizzle
-   `schema`, `role`, and `extensions`.
+4. Adapter-specific construction options: Kysely and Knex `extensions`
+   and `loadDataDir`; Knex `knexConfig`; Sequelize `preBootstrap`,
+   `models`, `SequelizeClass`, `extensions`, `loadDataDir`, and
+   `sequelizeOptions`; Drizzle `schema`, `role`, `extensions`, and
+   `loadDataDir`. `loadDataDir` starts PGlite from a data directory
+   (typically a `dumpDataDir('none')` `Blob`); `bootstrap` still runs
+   after the load, so it must be idempotent over the snapshot's state.
 
 ### Behavior (shared)
 
@@ -2100,6 +2108,7 @@ to the sketches above:
   `createChannel`, `makeStreamPendingBase`
 - SQL: `CreateProbedSqlAdapterOptions`
 - PGlite: `pgliteTypes`, `PgliteNotifications`, `CreatePgliteHandleOptions`
+  (`extensions`, `loadDataDir`)
 - Kafka: `InMemoryKafkaBacking`
 - SQS: `InMemorySqsBacking`, `SUPPORTED_SQS_COMMANDS`,
   `DEFAULT_VISIBILITY_TIMEOUT_SECONDS`
