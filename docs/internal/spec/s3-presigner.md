@@ -260,9 +260,10 @@ presigner has no backing for `forward`. They SHALL document:
 - the forwardable types (`ForwardableProbe` / `ForwardableSelection` /
   `ForwardablePendingCall`).
 
-`packages/s3/package.json` SHALL be at `2.1.0`, and
-`packages/s3/CHANGELOG.md` SHALL start with a hand-written `## 2.1.0` entry
-listing the additions. The missing 2.0.x entries stay out of scope.
+The presigner surface shipped in `@hochgi/test-kit-s3` 2.1.0.
+`packages/s3/CHANGELOG.md` SHALL keep its hand-written `## 2.1.0` entry
+listing the additions. The missing 2.0.x entries stay out of scope. Later
+releases add their own entries above it (2.2.0: `serveS3`, see `s3-serve.md`).
 
 The test-file header of `packages/s3/test/integration/probed-presigner.test.ts`
 and the factory comment in `packages/s3/src/presigner/factory.ts` SHALL NOT say
@@ -278,7 +279,8 @@ call with no rule parks and that an explicit forward signs for real.
 
 #### Scenario: package version and changelog
 - **WHEN** `packages/s3/package.json` and `packages/s3/CHANGELOG.md` are read
-- **THEN** the version is `2.1.0` and the first `##` heading is `## 2.1.0`
+- **THEN** the version is on 2.x at or above `2.1.0` and the CHANGELOG has a
+  `## 2.1.0` heading
 
 ## Flow
 
