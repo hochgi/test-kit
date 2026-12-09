@@ -6,7 +6,8 @@ want to know what the library exports and how the 14 packages depend on each
 other today, this is the file.
 
 Folded from the P02–P03 delta (RD-24143, RD-24144), preserved at
-`docs/internal/archive/2026-09-07-P02-P03-rig-rename/delta.md`.
+`docs/internal/archive/2026-09-07-P02-P03-rig-rename/delta.md`. Later deltas
+that changed a requirement here are named in that requirement.
 
 ## Requirements
 
@@ -76,8 +77,18 @@ runtime, where a rename fails silently rather than at compile time.
 ### Requirement: Rig lifecycle behaviour
 A `Rig` SHALL behave as follows:
 
-- `attach(adapter)` returns the adapter it was given; `attach(promise)` returns
-  a promise resolving to the attached adapter.
+- `attach(x)` accepts either a probed adapter (`ProbedAdapter`) or a
+  lifecycle-only resource (`ProbedResource`: `reset()` + `close()`, with no
+  `adapter` or `probe`), or a promise of either, and returns what it was given
+  (or a promise resolving to it). Its signatures are:
+
+  ```ts
+  attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: T): T;
+  attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: Promise<T>): Promise<T>;
+  ```
+
+  A resource is reset and closed exactly like an adapter (registration order
+  for `reset`, reverse for `close`); it has no probe to reset.
 - `reset()` clears call history and **user-installed** rules on every attached
   probe. Rig-installed default rules (origin `'harness'`, e.g. a backed
   adapter's default forward) are **retained** — `resetProbe` removes them only
@@ -96,11 +107,36 @@ A `Rig` SHALL behave as follows:
   close rejects asynchronously when it resolves after close. `close()` itself
   SHALL be **idempotent** — calling it again returns without error.
 
+Rung (GH-33): user decision. `attach` widened in core 2.1.0 so that
+`rig.attach(serveS3(...))` (an endpoint with no probe) type-checks. The
+change is type-only: every 2.0.x call site and every hand-written `Rig`
+implementation still compiles (checked with `tsc --strict`, TS 5.8). Delta
+preserved at `docs/internal/archive/2026-12-09-GH-33-s3-serve-presigned/delta.md`.
+
 #### Scenario: operations after close
 - **WHEN** `close()` has been called and `attach`, `reset` and `close` are each
   called again
 - **THEN** `attach` throws `Harness is closed.` synchronously, `reset` rejects
   with `Harness is closed.`, and `close` returns without error
+
+#### Scenario: a lifecycle-only resource is attached, reset and closed
+- **GIVEN** `const r = rig.attach({ url: 'x', reset: spyR, close: spyC })`
+- **THEN** it type-checks, `r.url` is typed `string`, and `r` is the given object
+- **AND** `await rig.reset()` calls `spyR` once, and `await rig.close()` calls `spyC` once
+
+#### Scenario: a promised resource is attached
+- **WHEN** `await rig.attach(Promise.resolve({ reset, close }))`
+- **THEN** it resolves to that object and `rig.close()` closes it
+
+#### Scenario: something that is neither does not type-check
+- **WHEN** `rig.attach({ url: 'x' })` is written
+- **THEN** `tsc` reports an error (asserted with `@ts-expect-error`)
+
+#### Scenario: a 2.0-style hand-written Rig still assigns to Rig
+- **WHEN** an object whose `attach` is typed
+  `<T extends ProbedAdapter<unknown, unknown>>(a: T | Promise<T>) => …` (with the
+  other `Rig` members) is assigned to a `Rig`-typed variable
+- **THEN** it type-checks
 
 ### Requirement: Every workspace package is on major version 2
 All 14 workspace packages under `packages/` SHALL declare a version on major
@@ -108,8 +144,8 @@ All 14 workspace packages under `packages/` SHALL declare a version on major
 
 Each package bumps its own patch in the PR that changes it, so manifests drift
 apart within 2.x. Major `2` is what carries the guarantee: it
-is what a consumer's `^1.x` caret refuses, and any 2.x satisfies the siblings'
-`^2.0.0` peer range.
+is what a consumer's `^1.x` caret refuses, and any 2.x satisfies a sibling's
+`^2.0.0` peer range. (`s3`'s floor is `^2.1.0`; see the peer requirement below.)
 
 **Do not pin an exact version string in a spec or a test.** CI moves the patch
 out from under it, and main goes red on the next merge.
@@ -121,7 +157,11 @@ out from under it, and main goes red on the next merge.
 
 ### Requirement: Core is a peer dependency of every sibling that needs it
 Every package under `packages/` that requires `@hochgi/test-kit` SHALL declare
-it in `peerDependencies` at `^2.0.0` and SHALL NOT declare it in `dependencies`.
+it in `peerDependencies`, floored at the lowest minor whose surface the package
+or its documented usage needs, and SHALL NOT declare it in `dependencies`.
+Today that is `^2.1.0` for `s3` (its README attaches `serveS3`, which needs
+2.1's `attach`) and `^2.0.0` for the other 11. Rung (GH-33): user decision;
+the floor rule follows the sibling-range precedent below.
 
 This applies to the 12 packages that consume core: `bull`, `kafka`, `mock`,
 `mysql`, `pg-drizzle`, `pg-knex`, `pg-kysely`, `pg-sequelize`, `redis`, `s3`,
@@ -150,9 +190,9 @@ nested copy. Two Rig implementations in one process share no probe registry, so 
 
 #### Scenario: core is a peer, never a direct dependency
 - **WHEN** each `packages/*/package.json` is parsed
-- **THEN** no `dependencies` map contains `@hochgi/test-kit`, and each of the
-  12 consuming packages has `peerDependencies["@hochgi/test-kit"]` equal to
-  `^2.0.0`
+- **THEN** no `dependencies` map contains `@hochgi/test-kit`, `packages/s3`
+  has `peerDependencies["@hochgi/test-kit"]` equal to `^2.1.0`, and each of
+  the other 11 consuming packages has it equal to `^2.0.0`
 
 #### Scenario: the workspace copy is still linked after a clean install
 - **WHEN** `node_modules` is removed and `npm install` is run from the repo root
@@ -280,4 +320,5 @@ legitimate filename.
 | Published `.d.ts` JSDoc still says "the harness" in several factories; `packages/sql/src/factory.ts:38` shows `{ harness, driver }` shorthand | Editor-hover text for 2.x consumers is stale in prose. Cosmetic; no compile impact. |
 | No mechanical guard against prose naming a `rig` parameter or key | The regression class that reached PR #50 review (six sites) can recur. A docs test would catch it. |
 | `packages/mysql/test/integration/mysql.test.ts` is Docker-gated, and `packages/mysql/tsconfig.json` excludes `test` | Without Docker that file is neither executed nor typechecked locally. Pre-existing. |
+| `rig.attach(promise)` that resolves after `rig.close()` rejects with `Harness is closed.` but does not close what it resolved to ([#35](https://github.com/hochgi/test-kit/issues/35)) | A late resource or adapter is leaked. Since GH-33 that can be an OS handle: a `serveS3` endpoint passed to a closed (or closing) rig keeps listening, and the caller never gets the handle to close it. |
 | Any-addition coalescing is a Boolean OR, not a base-to-working-tree net state | A `docs/internal/archive/` path passes whenever one of its touches is an addition, so two cases slip through: a merge-base file deleted and recreated untracked (`D` plus `??`, and `??` counts as an addition), and a path added on the branch then deleted in the worktree (`A` plus ` D`). Telling "added on this branch" from "existed at the merge-base" needs a third git query. RD-24162's observed defect was a false gate failure, not either missed leak. |

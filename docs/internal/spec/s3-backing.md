@@ -1,14 +1,18 @@
-# S3 in-memory backing (list)
+# S3 in-memory backing
 
-Current truth for ListObjects / ListObjectsV2 on the in-memory S3 **backing**
-(`packages/s3/src/s3-client/in-memory-backing.ts`). The adapter forwards those
-commands; this file is the list contract, not the probe.
+Current truth for the in-memory S3 **backing**
+(`packages/s3/src/s3-client/in-memory-backing.ts`): ListObjects /
+ListObjectsV2, and the `Body` of a `GetObject` result. The adapter forwards
+those commands; this file is the backing's contract, not the probe. The HTTP
+endpoint that forwards to it is `s3-serve.md`.
 
-Not a semver event: the public `@hochgi/test-kit-s3` surface is unchanged.
-Published list prose lives in `packages/s3/README.md`.
+Published prose lives in `packages/s3/README.md`.
 
-Folded from the P10 delta (RD-24151), preserved at
+The list requirements are folded from the P10 delta (RD-24151), preserved at
 `docs/internal/archive/2026-09-10-P10-s3-handlelist-decomposition/delta.md`.
+P10 was not a semver event; the public `@hochgi/test-kit-s3` surface did not
+change. The `Body` requirement is folded from the GH-33 delta, preserved at
+`docs/internal/archive/2026-12-09-GH-33-s3-serve-presigned/delta.md`.
 
 This is not `core-public-api.md` (that file is the published
 `@hochgi/test-kit` surface and uses `## Known gaps`). The complexity-disable
@@ -92,6 +96,51 @@ that disable.
   disable (`existing function over the published budget; extract on next
   touch`)
 
+### Requirement: In-memory GetObject Body matches the SDK's Node Body
+The `Body` of a `GetObject` result from the in-memory backing SHALL be a Node
+`Readable` over the stored bytes with three helpers sharing one
+"transformed" flag, as the SDK's `sdkStreamMixin` (Node) has:
+
+- `transformToByteArray(): Promise<Uint8Array>`;
+- `transformToString(encoding?: string): Promise<string>` (default UTF-8; an
+  encoding `Buffer` knows decodes with `Buffer`, any other label with
+  `TextDecoder`, as the SDK does);
+- `transformToWebStream(): ReadableStream<Uint8Array>` over the stored bytes.
+
+After any one of them is called, every later call to any of the three SHALL
+throw (or, for the two async helpers, reject with) an `Error` whose message is
+`The stream has already been transformed.` `transformToWebStream()` SHALL
+throw `The stream has been consumed by other callbacks.` when the `Readable`
+is already flowing (piped, resumed, or has a `data` listener). Each
+`GetObject` SHALL return a fresh `Body`.
+
+This replaced the backing's earlier repeatable helpers in `@hochgi/test-kit-s3`
+2.2.0: a fix (it matches real S3 + SDK), called out in the CHANGELOG. Code that
+reads one `Body` twice already fails against real S3.
+
+The helpers live in `packages/s3/src/s3-client/body-stream.ts`. The behaviour
+lock is `packages/s3/test/integration/body-helpers.test.ts`.
+
+#### Scenario: transformToWebStream yields the stored bytes
+- **WHEN** an object is put in-process and its `GetObject` `Body.transformToWebStream()` is read to the end
+- **THEN** the concatenated chunks equal the stored bytes
+
+#### Scenario: a second transform throws
+- **WHEN** for each ordered pair of the three helpers, the first is called and then the second
+- **THEN** the second throws or rejects with `The stream has already been transformed.`
+
+#### Scenario: web stream after the Readable started flowing
+- **WHEN** `Body.resume()` (or `pipe`) is called and then `Body.transformToWebStream()`
+- **THEN** it throws `The stream has been consumed by other callbacks.`
+
+#### Scenario: Buffer and TextDecoder encodings
+- **WHEN** one `Body.transformToString('base64')` and another `Body.transformToString('windows-1252')` are read for an object storing `stored`
+- **THEN** they return `c3RvcmVk` and `stored`
+
+#### Scenario: each GetObject has its own Body
+- **WHEN** a key is fetched twice and each `Body.transformToString()` is called once
+- **THEN** both return the stored text
+
 ## Flow
 
 ```mermaid
@@ -119,6 +168,7 @@ sequenceDiagram
 | No dedicated ListObjects v1 pagination tests | v1 shares `handleList` (`Marker` / `NextMarker`, no `KeyCount`). The lock file is v2-only | Source + lock file |
 | `max-lines-per-function` disable on `handleList` did not exist to delete | Re-measure with pinned skip flags: only `complexity` 26 fired | Re-measure (`eslint --no-inline-config`) |
 | Not a semver event | Private extract; ListObjectsV2 responses unchanged | Source |
+| GetObject `Body` is read-once (GH-33) | One shared "transformed" flag across the three helpers, the SDK's error texts, a fresh `Body` per `GetObject`. Shipped as a fix in s3 2.2.0 | User decision (A) on GH-33; behaviour read from the installed `@smithy/util-stream` `sdk-stream-mixin.js` and run locally |
 
 ## Out of scope (deferred)
 
@@ -127,6 +177,7 @@ sequenceDiagram
 | Extract `dispatch` (complexity 14) in the same file | It stays behind `eslint-disable-next-line complexity -- existing function over the published budget; extract on next touch` until that method is edited |
 | Dedicated ListObjects v1 pagination integration tests | v1 remains covered only by sharing `handleList` with the v2 lock suite |
 | Extracting other complexity-13 functions (`recordCallImpl` × 2, `createProbedSequelizeAdapter`, repo-root test helpers) | They stay behind their P09 next-line disables |
+| Refusing `transformToString` / `transformToByteArray` after the `Readable` was piped (GH-33) | Not refused (the SDK's behaviour there is to hang) |
 
 ## Acceptance mapping
 
@@ -143,3 +194,4 @@ sequenceDiagram
 11. `in-memory-backing.ts` does not contain `P10 / RD-24151` and has no `complexity` / `max-lines-per-function` disable on `handleList` (`test/ci-gate/s3-handlelist-budget.test.ts`).
 12. Exactly one `complexity` next-line disable remains in that file, on `dispatch`.
 13. `npm run lint` exits 0 without the P10 disable (`--max-warnings 0`).
+14. GetObject `Body` helpers in-process (`packages/s3/test/integration/body-helpers.test.ts`): `transformToWebStream yields the stored bytes`, the second-transform pairs, the web stream after the `Readable` started flowing, `Buffer and TextDecoder encodings`, `each GetObject has its own Body`.
