@@ -188,7 +188,7 @@ A HEAD error SHALL have the status and no body.
 | --- | --- | --- |
 | 1 | The request has no `Authorization` header | 501 `NotImplemented` (header SigV4 auth is not served) |
 | 2 | The query has `X-Amz-Algorithm` or `X-Amz-Signature` (else anonymous) | 403 `AccessDenied` |
-| 3 | `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; `X-Amz-Credential` has five `/` parts, its service part is `s3` and its date part equals the date of `X-Amz-Date`; `X-Amz-Date` is `YYYYMMDDTHHMMSSZ` and a real UTC instant; `X-Amz-Expires` is an integer; `X-Amz-SignedHeaders` and `X-Amz-Signature` are present; none of the seven SigV4 parameters appears more than once | 400 `AuthorizationQueryParametersError` |
+| 3 | `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; `X-Amz-Credential` has five `/` parts, its service part is `s3` and its date part equals the date of `X-Amz-Date`; `X-Amz-Date` is `YYYYMMDDTHHMMSSZ` and a real UTC instant; `X-Amz-Expires` is a non-negative integer; `X-Amz-SignedHeaders` and `X-Amz-Signature` are present; none of the seven SigV4 parameters appears more than once | 400 `AuthorizationQueryParametersError` |
 | 4 | `credentials(accessKeyId)` returns a secret | 403 `InvalidAccessKeyId` |
 | 5 | The SigV4 query signature, re-derived from the method, the raw path, the canonical query without `X-Amz-Signature`, the request headers named in `X-Amz-SignedHeaders`, and `UNSIGNED-PAYLOAD`, equals `X-Amz-Signature` | 403 `SignatureDoesNotMatch` |
 | 6 | Every request header whose name starts with `x-amz-` is listed in `X-Amz-SignedHeaders` | 403 `AccessDenied` (`There were headers present in the request which were not signed`) |
@@ -326,7 +326,7 @@ SHALL leave an unhandled rejection or a response that never ends.
 
 #### Scenario: an impossible X-Amz-Date
 - **WHEN** a minted URL's `X-Amz-Date` is replaced by `20261301T000000Z`, and separately by `20261209T235960Z`
-  and the roll-over dates `20260230T000000Z` / `20261209T240000Z`,
+  and the roll-over dates `20260230T000000Z` / `20260431T120000Z` / `20261209T240000Z`,
   with the `X-Amz-Credential` date part moved to the replaced value's day so only the real-instant rule can refuse it
 - **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
 
@@ -370,8 +370,8 @@ SHALL leave an unhandled rejection or a response that never ends.
 - **THEN** `s3.probe.calls` is empty
 
 #### Scenario: a malformed request that is not a short PUT body
-- **WHEN** a raw client sends (a) a GET with `Transfer-Encoding: chunked` and chunk size `ZZ`,
-  (b) a GET with `Content-Length: 10`, 4 bytes, then a half-close, and (c) on a keep-alive
+- **WHEN** a raw client sends (a) a valid GET with `Transfer-Encoding: chunked` and chunk size `ZZ`,
+  (b) a valid GET with `Content-Length: 10`, 4 bytes, then a half-close, and (c) on a keep-alive
   socket, a valid GET, then after its `200` the bytes `GARBAGE\r\n\r\n`
 - **THEN** each malformed request reads `HTTP/1.1 400` with `Connection: close` and a body without `IncompleteBody`
 

@@ -35,6 +35,11 @@ function bytesIn(input: unknown): Buffer | undefined {
     return body instanceof Uint8Array ? Buffer.from(body) : undefined;
 }
 
+/** The recorded input's own keys, sorted: absent inputs must stay absent, not be set to `undefined`. */
+function inputKeys(input: unknown): readonly string[] {
+    return Object.keys(isRecord(input) ? input : {}).sort();
+}
+
 describe('HTTP requests become commands on s3.probe', () => {
     it('HTTP requests are recorded as commands', async () => {
         const { s3, sign } = serve.current;
@@ -48,8 +53,10 @@ describe('HTTP requests become commands on s3.probe', () => {
         const calls = s3.probe.calls;
         expect(calls.map((call) => call.commandName)).toEqual(['PutObjectCommand', 'GetObjectCommand']);
         expect(calls[0].input).toMatchObject({ Bucket: BUCKET, Key: 'rec.txt', ContentType: 'text/plain' });
+        expect(inputKeys(calls[0].input)).toEqual(['Body', 'Bucket', 'ContentLength', 'ContentType', 'Key']);
         expect(bytesIn(calls[0].input)).toEqual(bytes);
         expect(calls[1].input).toMatchObject({ Bucket: BUCKET, Key: 'rec.txt' });
+        expect(inputKeys(calls[1].input)).toEqual(['Bucket', 'Key']);
     });
 
     // Requirement lines: the command-input table (PUT / GET / HEAD), one send per request.
@@ -90,13 +97,55 @@ describe('HTTP requests become commands on s3.probe', () => {
             Metadata: { owner: 'u1' },
             IfNoneMatch: '*',
         });
+        expect(inputKeys(calls[0].input)).toEqual([
+            'Body',
+            'Bucket',
+            'ContentLength',
+            'ContentType',
+            'IfNoneMatch',
+            'Key',
+            'Metadata',
+        ]);
         expect(calls[1].input).toMatchObject({
             Bucket: BUCKET,
             Key: 'mapped.txt',
             IfMatch: etag,
             ResponseContentType: 'text/csv',
         });
+        expect(inputKeys(calls[1].input)).toEqual(['Bucket', 'IfMatch', 'Key', 'ResponseContentType']);
         expect(calls[2].input).toMatchObject({ Bucket: BUCKET, Key: 'mapped.txt', IfNoneMatch: '"x"' });
+        expect(inputKeys(calls[2].input)).toEqual(['Bucket', 'IfNoneMatch', 'Key']);
+    });
+});
+
+describe('HTTP requests become commands: absent inputs stay absent', () => {
+    // Requirement lines: the command-input table — the optional inputs are set only "when sent" / "when present".
+    it('a PUT and a GET with nothing optional record only the required inputs', async () => {
+        const { s3, sign } = serve.current;
+        const bytes = Buffer.from('bare');
+        expectStatus(await put(await sign(new PutObjectCommand({ Bucket: BUCKET, Key: 'bare.bin' })), bytes), 200);
+        expectStatus(await request(await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'bare.bin' }))), 200);
+
+        const calls = s3.probe.calls;
+        expect(calls.map((call) => call.commandName)).toEqual(['PutObjectCommand', 'GetObjectCommand']);
+        expect(inputKeys(calls[0].input)).toEqual(['Body', 'Bucket', 'ContentLength', 'Key']);
+        expect(calls[0].input).toMatchObject({ Bucket: BUCKET, Key: 'bare.bin', ContentLength: bytes.length });
+        expect(inputKeys(calls[1].input)).toEqual(['Bucket', 'Key']);
+    });
+
+    // Requirement line: "each Response* field from the overrides above" — ResponseExpires is a Date in the SDK input.
+    it("a GET's response-expires is recorded as a Date", async () => {
+        const { s3, sign } = serve.current;
+        await s3.adapter.send(new PutObjectCommand({ Bucket: BUCKET, Key: 'expires.txt', Body: 'v' }));
+        const expires = new Date(Date.UTC(2030, 0, 1));
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'expires.txt', ResponseExpires: expires }));
+        expect(new URL(url).searchParams.get('response-expires')).not.toBeNull();
+        expectStatus(await request(url), 200);
+
+        const [call] = s3.probe.command(GetObjectCommand).calls;
+        const recorded = isRecord(call?.input) ? call.input.ResponseExpires : undefined;
+        expect(recorded).toBeInstanceOf(Date);
+        expect(recorded instanceof Date ? recorded.getTime() : Number.NaN).toBe(expires.getTime());
     });
 });
 
@@ -128,6 +177,15 @@ describe('a rejected call sets the HTTP error', () => {
 
         const text = expectS3Error(await request(url), 500, 'InternalError');
         expect(text).toContain('<Message>boom</Message>');
+    });
+
+    it('error text is XML-escaped', async () => {
+        const { s3, sign } = serve.current;
+        s3.probe.command(GetObjectCommand).once().reject(new Error('a < b & "c" \'d\' > e'));
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
+
+        const text = expectS3Error(await request(url), 500, 'InternalError');
+        expect(text).toContain('<Message>a &lt; b &amp; &quot;c&quot; &apos;d&apos; &gt; e</Message>');
     });
 
     it('a rejection with no name is an internal error', async () => {
@@ -271,6 +329,32 @@ describe('a resolved call is the HTTP response', () => {
         );
         expectStatus(uploaded, 200);
         expect(uploaded.headers.get('etag')).toBe(etag);
+    });
+});
+
+describe('a resolved call: an unservable Body, a HEAD without ContentLength', () => {
+    it('an unservable Body', async () => {
+        const { s3, sign } = serve.current;
+        s3.probe
+            .command(GetObjectCommand)
+            .once()
+            .answer({ Body: Readable.from([1, 2, 3]) });
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'numbers.bin' }));
+
+        const result = await request(url, { signal: AbortSignal.timeout(HANG_BOUND_MS) });
+        const text = expectS3Error(result, 500, 'InternalError');
+        expect(text).toMatch(/<Message>[^<]*\bnumber\b[^<]*<\/Message>/);
+    });
+
+    it('an answered HEAD with no ContentLength', async () => {
+        const { s3, sign } = serve.current;
+        s3.probe.command(HeadObjectCommand).once().answer({});
+        const url = await sign(new HeadObjectCommand({ Bucket: BUCKET, Key: 'not-stored.txt' }));
+
+        const result = await request(url, { method: 'HEAD', signal: AbortSignal.timeout(HANG_BOUND_MS) });
+        expectStatus(result, 200);
+        expect(result.headers.get('content-length')).toBe('0');
+        expect(result.body).toHaveLength(0);
     });
 });
 

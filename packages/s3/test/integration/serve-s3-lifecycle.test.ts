@@ -32,6 +32,40 @@ async function freePort(): Promise<number> {
     return address.port;
 }
 
+/** A throwaway listener holding a port on 127.0.0.1, until `release()`. */
+async function heldPort(): Promise<{ readonly port: number; release(): Promise<void> }> {
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const release = (): Promise<void> =>
+        new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    if (address === null || typeof address === 'string') {
+        await release();
+        throw new Error('expected an AddressInfo');
+    }
+    return { port: address.port, release };
+}
+
+function nextLoopTurn(): Promise<void> {
+    return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+/**
+ * `listeningServers()` once no closed listener is still counted: libuv
+ * releases a closed listening handle a loop turn after closing it (an earlier
+ * test's endpoint included), so the count is taken after a few turns.
+ */
+async function settledListeningServers(): Promise<number> {
+    for (let turn = 0; turn < 3; turn += 1) await nextLoopTurn();
+    return listeningServers();
+}
+
+/** Waits up to `turns` event-loop turns for `listeningServers()` to be `count`; returns the last count. */
+async function listeningServersSettleTo(count: number, turns = 10): Promise<number> {
+    for (let turn = 0; turn < turns && listeningServers() !== count; turn += 1) await nextLoopTurn();
+    return listeningServers();
+}
+
 const CONNECTION_REFUSED = { cause: { code: 'ECONNREFUSED' } };
 
 describe('serveS3 starts a loopback endpoint', () => {
@@ -48,6 +82,26 @@ describe('serveS3 starts a loopback endpoint', () => {
         await withServeS3({ port }, async ({ endpoint }) => {
             expect(endpoint.url).toMatch(new RegExp(`:${port}$`));
         });
+    });
+
+    // Requirement line: "… and SHALL reject with the listen error (e.g. EADDRINUSE) when it cannot".
+    it('a port in use rejects', async () => {
+        const held = await heldPort();
+        const rig = createRig();
+        try {
+            const before = await settledListeningServers();
+            const s3 = rig.attach(createProbedS3Adapter({ harness: rig, bucket: BUCKET }));
+
+            const serving = serveS3({ harness: rig, s3, credentials: () => undefined, port: held.port });
+
+            await expect(withTimeout(serving, 2_000, 'serveS3 on a port in use')).rejects.toMatchObject({
+                code: 'EADDRINUSE',
+            });
+            expect(await listeningServersSettleTo(before), 'listening TCP servers after the rejection').toBe(before);
+        } finally {
+            await rig.close();
+            await held.release();
+        }
     });
 
     // Requirement line: "serveS3 SHALL NOT call rig.attach itself".

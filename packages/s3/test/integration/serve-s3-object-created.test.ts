@@ -9,6 +9,7 @@ import { manualClock, seconds } from '@hochgi/test-kit';
 import type { S3ObjectCreatedEvent } from '@hochgi/test-kit-s3';
 import {
     BUCKET,
+    delay,
     expectS3Error,
     expectStatus,
     md5Etag,
@@ -148,6 +149,21 @@ describe('onObjectCreated: requirement lines without a scenario', () => {
             expectStatus(await request(await sign(new HeadObjectCommand(stored)), { method: 'HEAD' }), 200);
             expect(onObjectCreated).toHaveBeenCalledTimes(1);
         });
+    });
+
+    // "`onObjectCreated`, when given, …": without one, a successful PUT reports nothing, not even a failure.
+    it('a successful PUT without onObjectCreated logs nothing', async () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await withServeS3({}, async ({ sign }) => {
+                const url = await sign(new PutObjectCommand({ Bucket: BUCKET, Key: 'no-callback.txt' }));
+                expectStatus(await put(url, BYTES), 200);
+                await delay(20);
+            });
+            expect(consoleError.mock.calls).toEqual([]);
+        } finally {
+            consoleError.mockRestore();
+        }
     });
 
     // "its returned promise SHALL NOT be awaited".

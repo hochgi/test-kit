@@ -131,12 +131,42 @@ describe('check 3: SigV4 parameters S3 rejects', () => {
     });
 
     // The credential date is moved to the replaced date's day too, so only "a real UTC instant" can refuse it.
-    it.each(['20261301T000000Z', '20261209T235960Z'])('an impossible X-Amz-Date: %s', async (amzDate) => {
+    // The last three are roll-over dates: `Date.parse` accepts them and lands on another instant.
+    it.each(['20261301T000000Z', '20261209T235960Z', '20260230T000000Z', '20261209T240000Z', '20260431T120000Z'])(
+        'an impossible X-Amz-Date: %s',
+        async (amzDate) => {
+            const url = await signGet();
+            const minted = amzDateOf(url);
+            const redated = tamper(url, `X-Amz-Date=${minted}`, `X-Amz-Date=${amzDate}`);
+            const rescoped = tamper(
+                redated,
+                credentialThrough(minted.slice(0, 8)),
+                credentialThrough(amzDate.slice(0, 8)),
+            );
+            expectS3Error(await request(rescoped), 400, 'AuthorizationQueryParametersError');
+        },
+    );
+
+    // Requirement line (check 3): "X-Amz-Algorithm is AWS4-HMAC-SHA256; X-Amz-Credential has five / parts …;
+    // X-Amz-Expires is an integer" (non-negative: a count of seconds).
+    it.each([
+        { change: 'another algorithm', from: 'X-Amz-Algorithm=AWS4-HMAC-SHA256', to: 'X-Amz-Algorithm=AWS4-HMAC-SHA1' },
+        { change: 'no aws4_request part', from: '%2Fs3%2Faws4_request', to: '%2Fs3' },
+        { change: 'a negative X-Amz-Expires', from: 'X-Amz-Expires=300', to: 'X-Amz-Expires=-1' },
+        { change: 'a fractional X-Amz-Expires', from: 'X-Amz-Expires=300', to: 'X-Amz-Expires=1.5' },
+    ])('a SigV4 parameter check 3 refuses: $change ($to)', async ({ from, to }) => {
         const url = await signGet();
-        const minted = amzDateOf(url);
-        const redated = tamper(url, `X-Amz-Date=${minted}`, `X-Amz-Date=${amzDate}`);
-        const rescoped = tamper(redated, credentialThrough(minted.slice(0, 8)), credentialThrough(amzDate.slice(0, 8)));
-        expectS3Error(await request(rescoped), 400, 'AuthorizationQueryParametersError');
+        expectS3Error(await request(tamper(url, from, to)), 400, 'AuthorizationQueryParametersError');
+    });
+
+    // Requirement lines (checks 2 and 3): X-Amz-Signature alone makes the request presigned, so check 3 refuses it.
+    it('X-Amz-Algorithm removed, X-Amz-Signature kept', async () => {
+        const url = await signGet();
+        const algorithm = /X-Amz-Algorithm=[^&]*&?/.exec(url)?.[0] ?? 'X-Amz-Algorithm';
+        const tampered = tamper(url, algorithm, '');
+        expect(new URL(tampered).searchParams.has('X-Amz-Algorithm')).toBe(false);
+        expect(new URL(tampered).searchParams.has('X-Amz-Signature')).toBe(true);
+        expectS3Error(await request(tampered), 400, 'AuthorizationQueryParametersError');
     });
 
     it('a repeated SigV4 parameter', async () => {
@@ -205,6 +235,71 @@ describe('check 5: the SigV4 query signature', () => {
         const { sign } = serve.current;
         const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
         expectS3Error(await put(url, Buffer.from('v')), 403, 'SignatureDoesNotMatch');
+    });
+});
+
+describe('check 5: what the canonical request covers, and what it normalizes', () => {
+    // Requirement line (check 5): the canonical query covers every parameter but X-Amz-Signature; only the
+    // seven SigV4 parameters are refused for repeating (check 3).
+    it('a repeated parameter that is not a SigV4 one is unsigned, not malformed', async () => {
+        const { sign } = serve.current;
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
+        expectS3Error(await request(`${url}&foo=1&foo=2`), 403, 'SignatureDoesNotMatch');
+    });
+
+    it('a signature of the wrong length', async () => {
+        const { sign } = serve.current;
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
+        const signature = /X-Amz-Signature=[0-9a-f]{64}/.exec(url)?.[0] ?? 'X-Amz-Signature';
+        const result = await request(tamper(url, signature, 'X-Amz-Signature=0000'));
+        expectS3Error(result, 403, 'SignatureDoesNotMatch');
+    });
+
+    // Requirement line (check 5): "the canonical query" is sorted, so the order a client sends it in is not signed.
+    it('reordered query parameters', async () => {
+        const { sign } = serve.current;
+        await storedObject('k.txt');
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
+        const queryAt = url.indexOf('?');
+        const reordered = `${url.slice(0, queryAt)}?${url
+            .slice(queryAt + 1)
+            .split('&')
+            .reverse()
+            .join('&')}`;
+        expect(reordered).not.toBe(url);
+
+        const result = await request(reordered);
+        expectStatus(result, 200);
+        expect(result.text).toBe('stored');
+    });
+
+    // Requirement line (check 5): signed header values are canonical (trimmed, inner whitespace runs collapsed).
+    it('inner whitespace in a signed header value', async () => {
+        const { s3, sign } = serve.current;
+        const contentType = 'text/plain;  charset=utf-8';
+        const url = await sign(new PutObjectCommand({ Bucket: BUCKET, Key: 'spaced.txt', ContentType: contentType }), {
+            signableHeaders: new Set(['content-type']),
+        });
+        expect(signedHeaders(url)).toContain('content-type');
+
+        expectStatus(await put(url, Buffer.from('v'), { 'content-type': contentType }), 200);
+        // The header reached the endpoint with both spaces, so the 200 needed the collapse.
+        expect(s3.probe.calls[0]?.input).toMatchObject({ ContentType: contentType });
+    });
+
+    // Requirement line (check 5): the canonical query is RFC 3986-encoded, which also encodes ( and ).
+    it('parentheses in a signed query value', async () => {
+        const { sign } = serve.current;
+        await storedObject('photo.jpg');
+        const disposition = 'attachment; filename="photo (1).jpg"';
+        const url = await sign(
+            new GetObjectCommand({ Bucket: BUCKET, Key: 'photo.jpg', ResponseContentDisposition: disposition }),
+        );
+        expect(url).toContain('%281%29');
+
+        const result = await request(url);
+        expectStatus(result, 200);
+        expect(result.headers.get('content-disposition')).toBe(disposition);
     });
 });
 
@@ -447,6 +542,16 @@ describe('checks 14–15: Content-MD5, and every digest must match', () => {
         const unsignedMd5 = await sign(new PutObjectCommand({ Bucket: BUCKET, Key: 'md5-malformed.bin' }));
         expect(signedHeaders(unsignedMd5)).not.toContain('content-md5');
         expectS3Error(await put(unsignedMd5, CHECK_BYTES, { 'content-md5': 'abc' }), 400, 'InvalidDigest');
+
+        // Requirement line (check 14): "the base64 of 16 bytes" — canonical base64 of 3 bytes, and the
+        // unpadded base64 of the body's real MD5 (which decodes to 16 bytes but is not their base64).
+        const unpadded = md5.replace(/=+$/, '');
+        expect(unpadded).toHaveLength(22);
+        for (const malformed of ['AAAA', unpadded]) {
+            const result = await put(unsignedMd5, CHECK_BYTES, { 'content-md5': malformed });
+            expect(result.text, `Content-MD5: ${malformed}`).toContain('<Code>InvalidDigest</Code>');
+            expectS3Error(result, 400, 'InvalidDigest');
+        }
     });
 
     it('a header checksum and a query checksum must both match', async () => {
@@ -501,6 +606,95 @@ describe('refused requests never reach the adapter', () => {
 
 const CONNECTION_CLOSE = /^Connection: close\r$/im;
 
+/**
+ * Byte length of the complete HTTP response at the start of `bytes` (its
+ * body framed by `Content-Length`), or `undefined` while it is incomplete.
+ */
+function completeResponseLength(bytes: Buffer): number | undefined {
+    const headerEnd = bytes.indexOf('\r\n\r\n');
+    if (headerEnd < 0) return undefined;
+    const head = bytes.subarray(0, headerEnd).toString('latin1');
+    const total = headerEnd + 4 + Number(/^Content-Length: *(\d+)\r?$/im.exec(head)?.[1] ?? 0);
+    return bytes.length >= total ? total : undefined;
+}
+
+interface KeepAliveExchange {
+    /** The response to `first`, up to its last body byte. */
+    readonly first: string;
+    /** Everything read after it, until the socket closed. */
+    readonly rest: string;
+    /** False when the 2 s cap destroyed the socket, not the server. */
+    readonly closedByServer: boolean;
+}
+
+/**
+ * On one raw socket, writes `first`, waits for its complete response, then
+ * writes `then` (never half-closing) and reads until the server closes, or
+ * 2 s pass.
+ */
+function keepAliveExchange(origin: string, first: string, then: string): Promise<KeepAliveExchange> {
+    const { hostname, port } = new URL(origin);
+    return new Promise((resolve) => {
+        let received = Buffer.alloc(0);
+        let firstLength: number | undefined;
+        let closedByServer = true;
+        const socket = connect({ host: hostname, port: Number(port) });
+        const timer = setTimeout(() => {
+            closedByServer = false;
+            socket.destroy();
+        }, 2_000);
+        socket.on('connect', () => socket.write(first));
+        socket.on('data', (chunk: Buffer) => {
+            received = Buffer.concat([received, chunk]);
+            if (firstLength !== undefined) return;
+            firstLength = completeResponseLength(received);
+            if (firstLength !== undefined) socket.write(then);
+        });
+        socket.on('error', () => {});
+        socket.on('close', () => {
+            clearTimeout(timer);
+            const at = firstLength ?? received.length;
+            resolve({
+                first: received.subarray(0, at).toString('utf8'),
+                rest: received.subarray(at).toString('utf8'),
+                closedByServer,
+            });
+        });
+    });
+}
+
+interface MalformedRequest {
+    readonly request: string;
+    /** Sends the malformed request for a minted GET URL of a stored object; resolves with its exchange. */
+    readonly send: (url: string) => Promise<RawExchange>;
+}
+
+const MALFORMED_REQUESTS: readonly MalformedRequest[] = [
+    {
+        request: '(a) a chunked GET, chunk size ZZ',
+        send: (url) =>
+            rawExchange(new URL(url).origin, rawRequest('GET', url, ['Transfer-Encoding: chunked'], 'ZZ\r\n'), {
+                halfClose: false,
+            }),
+    },
+    {
+        request: '(b) a GET, 4 of 10 bytes, half-closed',
+        send: (url) => rawExchange(new URL(url).origin, rawRequest('GET', url, ['Content-Length: 10'], 'abcd')),
+    },
+    {
+        request: '(c) GARBAGE after a keep-alive GET',
+        send: async (url) => {
+            const exchange = await keepAliveExchange(
+                new URL(url).origin,
+                rawRequest('GET', url, []),
+                'GARBAGE\r\n\r\n',
+            );
+            expect(exchange.first, 'the response to the valid GET').toMatch(/^HTTP\/1\.1 200 /);
+            return { text: exchange.rest, closedByServer: exchange.closedByServer };
+        },
+    },
+];
+
 describe('requests Node cannot parse, and failures inside the endpoint', () => {
     const rejections = useUnhandledRejections();
 
@@ -525,6 +719,21 @@ describe('requests Node cannot parse, and failures inside the endpoint', () => {
 
         expect(response.text).toMatch(/^HTTP\/1\.1 400 /);
         expect(response.text).toMatch(CONNECTION_CLOSE);
+        expect(response.closedByServer, 'the server closed the socket').toBe(true);
+    });
+
+    // Requirement line: "other than the short body of a PUT, check 13 — a GET with a cut-short or malformed
+    // body is not check 13".
+    it.each(MALFORMED_REQUESTS)('a malformed request that is not a short PUT body: $request', async ({ send }) => {
+        const { sign } = serve.current;
+        await storedObject('k.txt');
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
+
+        const response = await send(url);
+
+        expect(response.text).toMatch(/^HTTP\/1\.1 400 /);
+        expect(response.text).toMatch(CONNECTION_CLOSE);
+        expect(response.text).not.toContain('IncompleteBody');
         expect(response.closedByServer, 'the server closed the socket').toBe(true);
     });
 

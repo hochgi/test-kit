@@ -40,8 +40,8 @@ describe("GetObject Body matches the SDK's Node Body", () => {
     });
 
     /** A fresh GetObject Body, asserted to be a Node Readable (which also narrows its type). */
-    async function nodeBody() {
-        const { Body } = await s3.adapter.send(new GetObjectCommand({ Bucket: BUCKET, Key: KEY }));
+    async function nodeBody(key = KEY) {
+        const { Body } = await s3.adapter.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
         if (!(Body instanceof Readable)) throw new Error('GetObject Body is not a Node Readable');
         return Body;
     }
@@ -87,6 +87,15 @@ describe("GetObject Body matches the SDK's Node Body", () => {
         const body = await nodeBody();
         start(body);
         expect(() => body.transformToWebStream()).toThrow(CONSUMED_BY_OTHERS);
+    });
+
+    // 'base64' is an encoding Buffer knows; 'windows-1252' is a label only TextDecoder knows.
+    it('Buffer and TextDecoder encodings', async () => {
+        await s3.adapter.send(new PutObjectCommand({ Bucket: BUCKET, Key: 'plain.txt', Body: 'stored' }));
+
+        // Separate Bodies: each can be transformed once.
+        expect(await (await nodeBody('plain.txt')).transformToString('base64')).toBe('c3RvcmVk');
+        expect(await (await nodeBody('plain.txt')).transformToString('windows-1252')).toBe('stored');
     });
 
     it('each GetObject has its own Body', async () => {
