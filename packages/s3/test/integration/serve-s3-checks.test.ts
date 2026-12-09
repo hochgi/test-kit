@@ -737,6 +737,25 @@ describe('requests Node cannot parse, and failures inside the endpoint', () => {
         expect(response.closedByServer, 'the server closed the socket').toBe(true);
     });
 
+    // Requirement line: "other than the short body of a PUT, check 13" — a parse error while a PUT's socket is
+    // still reading its (complete) body is not a short body.
+    it('a parse error right after a complete PUT body is not check 13', async () => {
+        const { endpoint, sign } = serve.current;
+        const url = await sign(new PutObjectCommand({ Bucket: BUCKET, Key: 'pipelined.bin' }));
+        // One write: the parser reads the PUT and its body, then fails on GARBAGE in the same pass.
+        const raw = `${rawRequest('PUT', url, ['Content-Length: 4'], 'abcd')}GARBAGE\r\n\r\n`;
+
+        const response = await rawExchange(endpoint.url, raw, { halfClose: false });
+
+        // What comes back is the bare 400 alone: it closes the socket before the PUT's own 200 can be written.
+        expect(response.text, 'one bare response: status line, headers, no body').toMatch(
+            /^HTTP\/1\.1 400 [^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n$/,
+        );
+        expect(response.text).toMatch(CONNECTION_CLOSE);
+        expect(response.text).not.toContain('IncompleteBody');
+        expect(response.closedByServer, 'the server closed the socket').toBe(true);
+    });
+
     it('a throwing credentials callback', async () => {
         const credentials = (): string => {
             throw new Error('vault down');

@@ -20,8 +20,11 @@
   `calls` on `s3.probe` apply to HTTP callers. A rejected call answers its
   `$metadata.httpStatusCode` when that is an integer from 300 to 599, else
   500; any other failure inside the endpoint answers 500 `InternalError`,
-  and a request Node cannot parse gets Node's default 431 / 400. Attach it
-  with `await rig.attach(serveS3({ ... }))`.
+  and a request Node cannot parse answers 431 for oversized headers and 400
+  for any other parse error (Node's default answers 408 for a request
+  timeout and 413 for a chunk-extension overflow). `serveS3` rejects with the
+  listen error (e.g. `EADDRINUSE`) when `port` is taken. Attach it with
+  `await rig.attach(serveS3({ ... }))`.
 - The types `ServeS3Options`, `S3Endpoint` (a `ProbedResource` with `url`)
   and `S3ObjectCreatedEvent` (the `ObjectCreated:Put` record passed to the
   optional `onObjectCreated` callback after each successful PUT; its

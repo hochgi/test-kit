@@ -41,11 +41,11 @@ export interface S3Endpoint extends ProbedResource {
 
 const HOST = '127.0.0.1';
 
-/** Everything a request needs, plus the sockets whose admitted request is still reading its body. */
+/** Everything a request needs, plus the sockets whose admitted PUT is still reading its body. */
 interface Endpoint {
     readonly policy: AdmissionPolicy;
     readonly service: ObjectService;
-    readonly readingBody: Set<Duplex>;
+    readonly readingPutBody: Set<Duplex>;
 }
 
 /**
@@ -58,7 +58,7 @@ export async function serveS3(options: ServeS3Options): Promise<S3Endpoint> {
     const endpoint: Endpoint = {
         policy: { bucket: options.s3.bucket, credentials: options.credentials, clock },
         service: { s3: options.s3, clock, onObjectCreated: options.onObjectCreated },
-        readingBody: new Set(),
+        readingPutBody: new Set(),
     };
     const server = createServer((req, res) => void handleRequest(endpoint, req, res));
     server.on('clientError', (error: Error, socket: Duplex) => answerClientError(endpoint, error, socket));
@@ -113,10 +113,11 @@ function answerFailure(res: ServerResponse, method: string | undefined, error: u
 /**
  * The request body, or `undefined` when it ended early. Node frames a body
  * by `Content-Length`, so one that completes has exactly that many bytes; a
- * shorter one surfaces as a `clientError` on the socket, answered there.
+ * shorter one surfaces as a `clientError` on the socket, answered there (as
+ * check 13 only for a PUT, whose socket is in `readingPutBody` meanwhile).
  */
 async function readBody(endpoint: Endpoint, req: IncomingMessage): Promise<Buffer | undefined> {
-    endpoint.readingBody.add(req.socket);
+    if (req.method === 'PUT') endpoint.readingPutBody.add(req.socket);
     try {
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk);
@@ -124,17 +125,23 @@ async function readBody(endpoint: Endpoint, req: IncomingMessage): Promise<Buffe
     } catch {
         return undefined;
     } finally {
-        endpoint.readingBody.delete(req.socket);
+        endpoint.readingPutBody.delete(req.socket);
     }
 }
 
-/** Node's own answers to a request its parser cannot read (`http`'s default `clientError` handling). */
+/**
+ * The answers to a request Node's parser cannot read: 431 for oversized
+ * headers, 400 for any other parse error (Node's default `clientError`
+ * handling would answer 408 for a request timeout, 413 for a chunk-extension
+ * overflow).
+ */
 const HEADER_OVERFLOW_RESPONSE = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n';
 const BAD_REQUEST_RESPONSE = 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n';
 
 /**
- * Check 13 for a body cut short; any other request Node cannot parse gets
- * Node's default answer. Either way the socket is closed once the answer is
+ * Check 13 for a PUT body cut short; any other request Node cannot parse
+ * (a GET body cut short or malformed included) gets 431 for oversized
+ * headers, else 400. Either way the socket is closed once the answer is
  * flushed (at once if it can no longer be written).
  */
 function answerClientError(endpoint: Endpoint, error: Error, socket: Duplex): void {
@@ -145,9 +152,11 @@ function answerClientError(endpoint: Endpoint, error: Error, socket: Duplex): vo
     socket.end(clientErrorResponse(endpoint, error, socket), () => socket.destroy());
 }
 
+/** `HPE_INVALID_EOF_STATE` is llhttp's code for a connection that ended mid-body. */
 function clientErrorResponse(endpoint: Endpoint, error: Error, socket: Duplex): string {
-    if (endpoint.readingBody.has(socket)) return rawIncompleteBodyResponse();
-    return 'code' in error && error.code === 'HPE_HEADER_OVERFLOW' ? HEADER_OVERFLOW_RESPONSE : BAD_REQUEST_RESPONSE;
+    const code = 'code' in error ? error.code : undefined;
+    if (code === 'HPE_INVALID_EOF_STATE' && endpoint.readingPutBody.has(socket)) return rawIncompleteBodyResponse();
+    return code === 'HPE_HEADER_OVERFLOW' ? HEADER_OVERFLOW_RESPONSE : BAD_REQUEST_RESPONSE;
 }
 
 function listen(server: Server, port: number): Promise<void> {

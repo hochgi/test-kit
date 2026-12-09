@@ -386,7 +386,7 @@ S3's status and error code. A refused request never reaches
 | --- | --- | --- |
 | 1 | The request has no `Authorization` header (header SigV4 auth is not served) | 501 `NotImplemented` |
 | 2 | The query has `X-Amz-Algorithm` or `X-Amz-Signature` (else anonymous) | 403 `AccessDenied` |
-| 3 | `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; `X-Amz-Credential` has five `/` parts, its service part is `s3` and its date part is the `X-Amz-Date` day; `X-Amz-Date` is `YYYYMMDDTHHMMSSZ` and a real UTC instant (no month 13, no second 60); `X-Amz-Expires` is an integer; `X-Amz-SignedHeaders` and `X-Amz-Signature` are present; none of the seven SigV4 parameters appears twice (in any letter case) | 400 `AuthorizationQueryParametersError` |
+| 3 | `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; `X-Amz-Credential` has five `/` parts, its service part is `s3` and its date part is the `X-Amz-Date` day; `X-Amz-Date` is `YYYYMMDDTHHMMSSZ` and a real UTC instant (no month 13, no second 60); `X-Amz-Expires` is a non-negative integer; `X-Amz-SignedHeaders` and `X-Amz-Signature` are present; none of the seven SigV4 parameters appears twice (in any letter case) | 400 `AuthorizationQueryParametersError` |
 | 4 | `credentials(accessKeyId)` returns a secret | 403 `InvalidAccessKeyId` |
 | 5 | The SigV4 query signature, re-derived from the method, the raw path, the query without `X-Amz-Signature`, the headers named in `X-Amz-SignedHeaders` and `UNSIGNED-PAYLOAD`, equals `X-Amz-Signature` (a tampered key or `X-Amz-Expires`, a wrong secret, method or signed header value) | 403 `SignatureDoesNotMatch` |
 | 6 | Every `x-amz-*` request header is listed in `X-Amz-SignedHeaders` | 403 `AccessDenied` (`There were headers present in the request which were not signed`) |
@@ -401,15 +401,20 @@ S3's status and error code. A refused request never reaches
 | 15 | PUT: `Content-MD5` and every supplied checksum match the body (see above) | 400 `BadDigest` |
 
 Errors have `Content-Type: application/xml` and S3's XML error body
-(`<Error><Code>…</Code><Message>…</Message></Error>`). An error to a HEAD,
-and a `304`, carry the status only.
+(`<Error><Code>…</Code><Message>…</Message></Error>`), with the `<Code>`
+and `<Message>` text XML-escaped. An error to a HEAD, and a `304`, carry
+the status only.
 
-A request Node's HTTP parser cannot read (other than the short body of
-check 13) gets Node's default answer, `431` for oversized headers and
-`400` otherwise, with `Connection: close`, and its socket is closed. A
-failure inside the endpoint that is not the call's settlement (for example
-a throwing `credentials` callback, or a `response-*` value that is not a
-valid header value) answers `500` `InternalError` with the failure's
+A request Node's HTTP parser cannot read (other than the short body of a
+PUT, check 13: a GET whose body is cut short or malformed is not check 13)
+answers `431` for oversized headers and `400` for any other parse error,
+unlike Node's default, which answers `408` for a request timeout and `413`
+for a chunk-extension overflow. Either answer has `Connection: close`, and
+the socket is closed.
+
+A failure inside the endpoint that is not the call's settlement (for
+example a throwing `credentials` callback, or a `response-*` value that is
+not a valid header value) answers `500` `InternalError` with the failure's
 message, or destroys the socket if the response has already started.
 
 ### Requests are commands on `s3.adapter`
@@ -427,13 +432,15 @@ The HTTP response follows the call's settlement:
   answers `200` with the result's `Body` bytes, `Content-Type` (the stored
   one, `binary/octet-stream` when none), `Content-Length`, `ETag`,
   `Last-Modified` and one `x-amz-meta-<name>` header per metadata entry.
-  HEAD answers GET's headers without a body. `response-content-type`,
+  HEAD answers GET's headers without a body (`Content-Length` from the
+  result's `ContentLength`, `0` when it has none). `response-content-type`,
   `response-content-disposition`, `response-content-language`,
   `response-content-encoding`, `response-cache-control` and
   `response-expires` set the matching header. A `Body` answered by a rule
   may be a `Uint8Array`, a string, an object with `transformToByteArray()`
   or `transformToString()`, a Node `Readable`, a web `ReadableStream`, or
-  `undefined` (empty).
+  `undefined` (empty); any other `Body` (such as an object-mode `Readable`
+  of numbers) answers `500` `InternalError`.
 - **Rejected.** The status is the error's `$metadata.httpStatusCode` when
   it is an integer from 300 to 599 (500 otherwise, including when absent),
   `<Code>` its `name` (`InternalError` when absent, empty or `Error`),
@@ -503,8 +510,9 @@ byte percent-encoded), and joins them with `/`: `photos/photo (1).jpg` is
 - **Opt-in.** Nothing listens unless a test calls `serveS3`. Importing
   this package, creating either adapter and using them in-process start
   no server. The endpoint binds `127.0.0.1` only.
-- `serveS3` resolves once the server listens. It does not attach itself:
-  `await rig.attach(serveS3({ ... }))`, as for every factory.
+- `serveS3` resolves once the server listens, and rejects with the listen
+  error when it cannot (`EADDRINUSE` when `port` is taken). It does not
+  attach itself: `await rig.attach(serveS3({ ... }))`, as for every factory.
 - `endpoint.close()` stops listening and destroys every open socket,
   including one whose request waits on a parked call (that call stays
   parked). A second `close()` resolves. `rig.close()` closes an attached
@@ -537,6 +545,10 @@ byte percent-encoded), and joins them with `/`: `photos/photo (1).jpg` is
   `rig.close()` has started: `rig.attach(serveS3(...))` on a closed or
   closing rig throws or rejects, and that endpoint keeps listening (core
   closes only what it attached). Start endpoints while the rig is open.
+- `400 InvalidURI` for a malformed percent-escape in the path (`%ZZ`): such
+  a request answers `500` `InternalError`.
+- Node's `408` / `413` parse-error answers: a request timeout or a
+  chunk-extension overflow answers `400`.
 
 ## Recorded shape
 
