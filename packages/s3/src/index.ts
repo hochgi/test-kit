@@ -17,3 +17,6 @@ export type { CreateProbedPresignerAdapterOptions, ProbedPresignerAdapter } from
 
 export { parsePresignedUrl } from './presigner/parse-presigned-url.js';
 export type { ParsedPresignedUrl } from './presigner/parse-presigned-url.js';
+
+export { serveS3 } from './server/serve-s3.js';
+export type { S3Endpoint, S3ObjectCreatedEvent, ServeS3Options } from './server/serve-s3.js';

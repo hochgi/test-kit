@@ -21,7 +21,8 @@ Test-kit ships as a small family of packages:
 - `@hochgi/test-kit-pg-drizzle`: Drizzle (`drizzle-orm/pglite`) + PGlite backed adapter.
 - `@hochgi/test-kit-redis`: cache adapter backed by a Redis-compatible fake.
 - `@hochgi/test-kit-bull`: Bull `Queue` adapter with an in-memory backing.
-- `@hochgi/test-kit-s3`: S3 and presigner adapters.
+- `@hochgi/test-kit-s3`: S3 and presigner adapters, and `serveS3` (presigned URLs
+  over HTTP).
 - `@hochgi/test-kit-sqs`: SQS adapter with a functional in-memory backing.
 - `@hochgi/test-kit-kafka`: Kafka producer adapter with an in-memory topic log.
 - `@hochgi/test-kit-mysql`: real MySQL 8 via Testcontainers behind the `test-kit-sql` probe seam.
@@ -181,7 +182,10 @@ export interface Rig {
     readonly expect: RigExpectations;
 
     /**
-     * Register an adapter for lifecycle management.
+     * Register an adapter, or a lifecycle-only resource (`ProbedResource`:
+     * `reset()` + `close()`, no `adapter` / `probe`, e.g. the endpoint
+     * `serveS3` returns), for lifecycle management. A resource is reset and
+     * closed exactly like an adapter; it has no probe to reset.
      *
      * Two overloads, single implementation: when given a Promise, the
      * implementation recurses on the resolved value, returning a
@@ -198,8 +202,8 @@ export interface Rig {
      *         return adapter;
      *     }
      */
-    attach<T extends ProbedAdapter<any, any>>(adapter: T): T;
-    attach<T extends ProbedAdapter<any, any>>(adapter: Promise<T>): Promise<T>;
+    attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: T): T;
+    attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: Promise<T>): Promise<T>;
 
     reset(options?: { keepRules?: boolean }): Promise<void>;
     close(): Promise<void>;
@@ -1451,6 +1455,14 @@ Behavior:
 - `reset()` clears the in-memory object store.
 - `close()` disposes the in-memory store. `localDirectory` is deprecated,
   ignored by the in-memory backing, and always `''` on the returned handle.
+- A forwarded `GetObject` returns a fresh `Body` each time: a Node `Readable`
+  with the SDK's `transformToByteArray()`, `transformToString(encoding?)`
+  (UTF-8 by default) and `transformToWebStream()`, sharing one "transformed"
+  flag. After any one of them, every later call to any of the three throws
+  (the async ones reject) `The stream has already been transformed.`;
+  `transformToWebStream()` throws `The stream has been consumed by other
+  callbacks.` once the `Readable` is flowing (piped, resumed, or given a
+  `data` listener).
 
 ## Presigner Adapter API
 
@@ -1571,6 +1583,132 @@ export function parsePresignedUrl(url: string | URL): ParsedPresignedUrl;
   presigned S3 URL), when `X-Amz-Expires` is not a non-negative integer, or
   when `X-Amz-Credential` does not have five `/`-separated parts. An
   unparseable string throws the `URL` constructor's error.
+
+## serveS3 (presigned URLs over HTTP)
+
+Package: `@hochgi/test-kit-s3`.
+
+A loopback HTTP endpoint over a probed S3 adapter, for code that hands its
+callers presigned URLs. It is a real listener on `127.0.0.1`, not transport
+interception: it patches no `fetch`, no `http.request`, no global. Each
+admitted request becomes one `s3.adapter.send(command)`, so rules,
+`expect.*` and `calls` on `s3.probe` apply to HTTP callers.
+
+```typescript
+export interface ServeS3Options {
+    readonly harness: Rig;
+    readonly s3: ProbedS3Adapter;
+    /** Secret access key for an access key id; undefined → 403 InvalidAccessKeyId. */
+    readonly credentials: (accessKeyId: string) => string | undefined;
+    /** Defaults to harness.clock. */
+    readonly clock?: Clock;
+    /** Defaults to 0 (a free port). */
+    readonly port?: number;
+    readonly onObjectCreated?: (event: S3ObjectCreatedEvent) => void | Promise<void>;
+}
+
+export interface S3Endpoint extends ProbedResource {
+    /** `http://127.0.0.1:<port>`, no trailing slash. */
+    readonly url: string;
+    /** No-op: the S3 adapter owns the store. */
+    reset(): Promise<void>;
+    close(): Promise<void>;
+}
+
+export interface S3ObjectCreatedEvent {
+    readonly eventVersion: '2.1';
+    readonly eventSource: 'aws:s3';
+    readonly awsRegion: string; // the region of the URL's credential scope
+    readonly eventTime: string; // new Date(clock.now()).toISOString()
+    readonly eventName: 'ObjectCreated:Put';
+    readonly s3: {
+        readonly s3SchemaVersion: '1.0';
+        readonly bucket: { readonly name: string; readonly arn: string }; // arn:aws:s3:::<name>
+        readonly object: {
+            readonly key: string; // each '/'-separated segment form-urlencoded (as URLSearchParams does), '/' kept
+            readonly size: number; // body bytes
+            readonly eTag: string; // the response ETag without quotes
+        };
+    };
+}
+
+export function serveS3(options: ServeS3Options): Promise<S3Endpoint>;
+```
+
+Behavior:
+
+- Opt-in: nothing listens until `serveS3` is called. It resolves once the
+  server listens on `127.0.0.1` at `port`, and rejects with the listen error
+  when it cannot (`EADDRINUSE` when `port` is taken). It does not attach
+  itself: `await rig.attach(serveS3({ ... }))` (needs core 2.1's `attach`).
+- Signing clients use `endpoint: endpoint.url` and `forcePathStyle: true`.
+  Requests are path-style, `/<bucket>/<key>`; the key is the percent-decoded
+  path after the bucket segment.
+- Checks, in this order; the first failure answers with S3's status and code,
+  and the request never reaches `s3.adapter.send` (not recorded on the probe):
+
+  | # | Check | On failure |
+  | --- | --- | --- |
+  | 1 | No `Authorization` header | 501 `NotImplemented` |
+  | 2 | The query has `X-Amz-Algorithm` or `X-Amz-Signature` | 403 `AccessDenied` |
+  | 3 | Well-formed SigV4 query parameters: algorithm `AWS4-HMAC-SHA256`; a five-part `X-Amz-Credential` scoped to service `s3` on the `X-Amz-Date` day; `X-Amz-Date` a real UTC instant; non-negative integer `X-Amz-Expires`; `X-Amz-SignedHeaders` and `X-Amz-Signature` present; no SigV4 parameter repeated (any letter case) | 400 `AuthorizationQueryParametersError` |
+  | 4 | `credentials(accessKeyId)` returns a secret | 403 `InvalidAccessKeyId` |
+  | 5 | The re-derived SigV4 query signature (`UNSIGNED-PAYLOAD`) matches | 403 `SignatureDoesNotMatch` |
+  | 6 | Every `x-amz-*` request header is in `X-Amz-SignedHeaders` | 403 `AccessDenied` |
+  | 7 | `clock.now()` ≤ `X-Amz-Date` + `X-Amz-Expires` | 403 `AccessDenied` (`Request has expired`) |
+  | 8 | Method is `GET`, `HEAD` or `PUT` | 405 `MethodNotAllowed` |
+  | 9 | The path has a non-empty key | 501 `NotImplemented` |
+  | 10 | The bucket is `s3.bucket` | 404 `NoSuchBucket` |
+  | 11 | PUT: no `Transfer-Encoding` (no chunked upload) | 501 `NotImplemented` |
+  | 12 | PUT: a `Content-Length` header | 411 `MissingContentLength` |
+  | 13 | PUT: the body has `Content-Length` bytes | 400 `IncompleteBody` |
+  | 14 | PUT: `Content-MD5`, if sent, is the base64 of 16 bytes | 400 `InvalidDigest` |
+  | 15 | PUT: `Content-MD5` and every supplied `x-amz-checksum-{crc64nvme,crc32,crc32c,sha256,sha1}` (header or query) match the body | 400 `BadDigest` |
+
+- A request Node's HTTP parser cannot read (other than a PUT's short body,
+  check 13; a GET whose body is cut short or malformed is not check 13)
+  answers `431` for oversized headers and `400` for any other parse error,
+  unlike Node's default, which answers `408` for a request timeout and `413`
+  for a chunk-extension overflow; either with `Connection: close`, and the
+  socket is closed.
+- A failure that is not the call's settlement (a throwing `credentials`, a
+  header value Node cannot write) answers `500` `InternalError` with its
+  message, or destroys the socket once the response has started. No
+  request leaves an unhandled rejection or a response that never ends.
+
+- Commands: PUT → `PutObjectCommand` (`Bucket`, `Key`, `Body`,
+  `ContentLength`, and when sent `ContentType`, `Metadata` from
+  `x-amz-meta-*` headers and query parameters, `IfMatch`, `IfNoneMatch`).
+  GET → `GetObjectCommand`, HEAD → `HeadObjectCommand` (`Bucket`, `Key`,
+  and when sent `IfMatch`, `IfNoneMatch` and the `Response*` fields of the
+  `response-*` query parameters).
+- Resolved: PUT answers `200`, an empty body and `ETag` (the result's, else
+  the quoted MD5 of the body). GET answers `200` with the `Body` bytes,
+  `Content-Type` (the result's, else `binary/octet-stream`),
+  `Content-Length`, `ETag`, `Last-Modified` and `x-amz-meta-*`; HEAD the same
+  headers (`Content-Length` from `ContentLength`, `0` when absent) and no
+  body. A `response-content-type`, `-disposition`, `-language`, `-encoding`,
+  `response-cache-control` or `response-expires` query parameter sets the
+  matching header. `Body` may be a `Uint8Array`, a string, an object with
+  `transformToByteArray()` or `transformToString()`, a Node `Readable`, a web
+  `ReadableStream`, or `undefined`; any other `Body` answers `500`
+  `InternalError`.
+- Rejected: status from `$metadata.httpStatusCode` when it is an integer
+  from 300 to 599 (else 500), `<Code>` from `name` (`InternalError` when
+  absent, empty or `Error`), `<Message>` from `message`. Pending (parked,
+  captured): the response waits.
+- Errors have `Content-Type: application/xml` and an S3 XML body
+  (`<Error><Code>…</Code><Message>…</Message></Error>`, the `<Code>` and
+  `<Message>` text XML-escaped); HEAD errors and `304` have the status only.
+- `onObjectCreated` runs once per PUT answered `200` (including one a probe
+  rule answered), before the response is sent, and is not awaited. A
+  throw or rejection goes to `console.error`; the response is unchanged.
+  `s3.object.key` is each `/`-separated key segment serialized as
+  `application/x-www-form-urlencoded` (as `URLSearchParams` does), joined
+  with `/`.
+- `close()` stops listening and destroys every socket, including one held
+  by a parked call, without waiting for that call; a second `close()`
+  resolves. `rig.close()` closes an attached endpoint. `reset()` is a no-op.
 
 ## SQS Adapter API
 

@@ -6,6 +6,11 @@ backing dispatches on `command.constructor.name` (a string) so the
 adapter is robust to having multiple `@aws-sdk/client-s3` copies in the
 same test process.
 
+For code that hands presigned URLs to its callers, an opt-in loopback
+endpoint, `serveS3`, serves those URLs over HTTP on top of the same
+probed adapter. See
+[Serving presigned URLs over HTTP](#serving-presigned-urls-over-http).
+
 ## Why two seams?
 
 S3 consumers in production touch two independent SDK surfaces:
@@ -27,7 +32,8 @@ wires the real SDK; tests wire the probes via DI.
 npm install --save-dev @hochgi/test-kit @hochgi/test-kit-s3
 ```
 
-Peer dependencies (consumer must provide): `@aws-sdk/client-s3`.
+Peer dependencies (consumer must provide): `@hochgi/test-kit` (`^2.1.0`:
+`rig.attach(serveS3(...))` needs 2.1's `attach`) and `@aws-sdk/client-s3`.
 `@aws-sdk/s3-request-presigner` is an **optional** peer, marked
 `peerDependenciesMeta.optional` so npm won't auto-install or warn about it.
 It is loaded lazily (dynamic `import()`) only when a presign call is
@@ -235,6 +241,315 @@ interface ParsedPresignedUrl {
   `X-Amz-Date`, `X-Amz-Expires` or `X-Amz-SignedHeaders` is missing
   (not a presigned S3 URL) or malformed.
 
+## Serving presigned URLs over HTTP
+
+Many services never move bytes through S3 themselves: they hand their
+callers a presigned `PUT` (an upload link) or `GET` (a download URL), and
+the caller talks to S3 directly over HTTP. `serveS3` is a loopback S3
+endpoint for that caller's side. It listens on `127.0.0.1`, runs each
+request through the checks below, and turns each one it admits into a
+command on `s3.adapter`. Requests go through `s3.adapter.send(...)`, not
+around the probe, so rules, `expect.*` and `calls` on `s3.probe` apply to
+HTTP callers.
+
+```typescript
+import { createRig } from "@hochgi/test-kit";
+import { createProbedS3Adapter, serveS3 } from "@hochgi/test-kit-s3";
+
+const rig = createRig();
+const s3 = rig.attach(createProbedS3Adapter({ harness: rig, bucket: "uploads" }));
+const secretsById = new Map([["AKIDEXAMPLE", "secret"]]);
+const endpoint = await rig.attach(
+    serveS3({
+        harness: rig,
+        s3, // requests go through s3.adapter.send → probed
+        credentials: (accessKeyId) => secretsById.get(accessKeyId), // undefined → 403 InvalidAccessKeyId
+        // clock: defaults to harness.clock
+        // port: defaults to 0 (a free port)
+        onObjectCreated: (event) => {}, // optional; see below
+    }),
+);
+
+endpoint.url; // e.g. http://127.0.0.1:53121, the endpoint a signing client targets
+```
+
+A signing client aims its URLs at the endpoint with
+**`endpoint: endpoint.url` and `forcePathStyle: true`** (requests are
+path-style, `/<bucket>/<key>`):
+
+```typescript
+import { S3Client } from "@aws-sdk/client-s3";
+
+const signingClient = new S3Client({
+    region: "us-east-1",
+    credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+    endpoint: endpoint.url,
+    forcePathStyle: true,
+    requestChecksumCalculation: "WHEN_REQUIRED", // see "Checksums" below
+});
+```
+
+A test of a service that receives presigned URLs from a dependency can
+then run the whole flow against an endpoint that applies the checks below
+(here the rig is on a fake clock; see the next section):
+
+```typescript
+import { seconds } from "@hochgi/test-kit";
+
+const bytes = new TextEncoder().encode("%PDF-1.7"); // the upload, a Uint8Array
+
+// The dependency's double mints links with a client aimed at endpoint.url.
+const { url, headers } = await dependency.createUpload({ contentType: "application/pdf", size: bytes.length });
+
+expect((await fetch(url, { method: "PUT", headers: { ...headers, "Content-Type": "text/plain" }, body: bytes })).status).toBe(403);
+expect((await fetch(url, { method: "PUT", headers, body: bytes })).status).toBe(200);
+expect((await fetch(url, { method: "PUT", headers, body: bytes })).status).toBe(412); // create-only
+
+const download = await dependency.downloadUrl(key); // expires in 300 s
+expect(new Uint8Array(await (await fetch(download)).arrayBuffer())).toEqual(bytes);
+await rig.clock.advance(seconds(301));
+expect((await fetch(download)).status).toBe(403); // expired on the virtual clock
+```
+
+### Signing time vs. the clock
+
+`getSignedUrl` stamps `X-Amz-Date` from `Date.now()` unless it is given
+`signingDate`, while the endpoint checks expiry against `clock.now()` (the
+`clock` option, else `harness.clock`):
+
+- Under a fake clock that also fakes `Date` (Vitest `vi.useFakeTimers()`
+  or Jest fake timers, installed before `createRig()`), the SDK's
+  `X-Amz-Date` agrees with the clock on its own.
+- Otherwise pass `signingDate: new Date(rig.clock.now())`. With
+  `manualClock()` this is **required**: it starts at 0 (1970-01-01), so a
+  URL stamped with the wall clock would not expire until the manual clock
+  reached the wall clock's date.
+
+```typescript
+import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { createRig, manualClock, seconds } from "@hochgi/test-kit";
+import { createProbedS3Adapter, serveS3 } from "@hochgi/test-kit-s3";
+
+const rig = createRig({ clock: manualClock() });
+const s3 = rig.attach(createProbedS3Adapter({ harness: rig, bucket: "uploads" }));
+const endpoint = await rig.attach(serveS3({ harness: rig, s3, credentials: () => "secret" }));
+const signingClient = new S3Client({
+    region: "us-east-1",
+    credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+    endpoint: endpoint.url,
+    forcePathStyle: true,
+});
+await s3.adapter.send(new PutObjectCommand({ Bucket: "uploads", Key: "a.pdf", Body: "%PDF" }));
+
+const url = await getSignedUrl(signingClient, new GetObjectCommand({ Bucket: "uploads", Key: "a.pdf" }), {
+    signingDate: new Date(rig.clock.now()),
+    expiresIn: 300,
+});
+expect((await fetch(url)).status).toBe(200);
+await rig.clock.advance(seconds(300));
+expect((await fetch(url)).status).toBe(200); // clock.now() = X-Amz-Date + 300 s: still valid
+await rig.clock.advance(seconds(1));
+expect((await fetch(url)).status).toBe(403); // AccessDenied: "Request has expired"
+```
+
+A URL whose `X-Amz-Date` is later than `clock.now()` is not refused for
+that.
+
+### Checksums
+
+An `S3Client` from an SDK version whose `requestChecksumCalculation`
+defaults to `"WHEN_SUPPORTED"` (or any client set to it) puts
+`x-amz-checksum-crc32=AAAAAA==`, the CRC32 of an empty body, in every
+presigned PUT URL: it signs before there is a body. Not every version in
+the `@aws-sdk/client-s3` peer range does this; older ones have no such
+default. Real S3 refuses such a URL for a non-empty body with
+`400 BadDigest`, and so does `serveS3`. Sign with
+`requestChecksumCalculation: "WHEN_REQUIRED"`, or supply the real checksum
+(for example `ChecksumSHA256`, hoisted into the query by default, or kept
+as a signed header with `unhoistableHeaders`).
+
+`Content-MD5`, when sent, must be the base64 of 16 bytes
+(`400 InvalidDigest` otherwise). It and every `x-amz-checksum-crc64nvme`,
+`-crc32`, `-crc32c`, `-sha256` and `-sha1` value a PUT supplies, as a
+header or a query parameter, must match the body; none takes precedence.
+`x-amz-sdk-checksum-algorithm` and `x-amz-checksum-mode` are not checksums
+and are ignored.
+
+### What the endpoint checks
+
+Each request is checked in this order, and the first failure answers with
+S3's status and error code. A refused request never reaches
+`s3.adapter.send`, so it is not recorded on `s3.probe`.
+
+| # | Check | On failure |
+| --- | --- | --- |
+| 1 | The request has no `Authorization` header (header SigV4 auth is not served) | 501 `NotImplemented` |
+| 2 | The query has `X-Amz-Algorithm` or `X-Amz-Signature` (else anonymous) | 403 `AccessDenied` |
+| 3 | `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; `X-Amz-Credential` has five `/` parts, its service part is `s3` and its date part is the `X-Amz-Date` day; `X-Amz-Date` is `YYYYMMDDTHHMMSSZ` and a real UTC instant (no month 13, no second 60); `X-Amz-Expires` is a non-negative integer; `X-Amz-SignedHeaders` and `X-Amz-Signature` are present; none of the seven SigV4 parameters appears twice (in any letter case) | 400 `AuthorizationQueryParametersError` |
+| 4 | `credentials(accessKeyId)` returns a secret | 403 `InvalidAccessKeyId` |
+| 5 | The SigV4 query signature, re-derived from the method, the raw path, the query without `X-Amz-Signature`, the headers named in `X-Amz-SignedHeaders` and `UNSIGNED-PAYLOAD`, equals `X-Amz-Signature` (a tampered key or `X-Amz-Expires`, a wrong secret, method or signed header value) | 403 `SignatureDoesNotMatch` |
+| 6 | Every `x-amz-*` request header is listed in `X-Amz-SignedHeaders` | 403 `AccessDenied` (`There were headers present in the request which were not signed`) |
+| 7 | `clock.now()` ≤ `X-Amz-Date` + `X-Amz-Expires` seconds, on the injected clock | 403 `AccessDenied` (`Request has expired`) |
+| 8 | The method is `GET`, `HEAD` or `PUT` | 405 `MethodNotAllowed` |
+| 9 | The path has a non-empty key after the bucket (bucket-level operations are not served) | 501 `NotImplemented` |
+| 10 | The bucket is `s3.bucket` | 404 `NoSuchBucket` |
+| 11 | PUT: no `Transfer-Encoding` header (chunked uploads, such as a `fetch` with a stream body, are not served) | 501 `NotImplemented` (`A header you provided implies functionality that is not implemented`) |
+| 12 | PUT: a `Content-Length` header | 411 `MissingContentLength` |
+| 13 | PUT: the body has as many bytes as `Content-Length` | 400 `IncompleteBody` |
+| 14 | PUT: a `Content-MD5` header, if sent, is the base64 of 16 bytes | 400 `InvalidDigest` |
+| 15 | PUT: `Content-MD5` and every supplied checksum match the body (see above) | 400 `BadDigest` |
+
+Errors have `Content-Type: application/xml` and S3's XML error body
+(`<Error><Code>…</Code><Message>…</Message></Error>`), with the `<Code>`
+and `<Message>` text XML-escaped. An error to a HEAD, and a `304`, carry
+the status only.
+
+A request Node's HTTP parser cannot read (other than the short body of a
+PUT, check 13: a GET whose body is cut short or malformed is not check 13)
+answers `431` for oversized headers and `400` for any other parse error,
+unlike Node's default, which answers `408` for a request timeout and `413`
+for a chunk-extension overflow. Either answer has `Connection: close`, and
+the socket is closed.
+
+A failure inside the endpoint that is not the call's settlement (for
+example a throwing `credentials` callback, or a `response-*` value that is
+not a valid header value) answers `500` `InternalError` with the failure's
+message, or destroys the socket if the response has already started.
+
+### Requests are commands on `s3.adapter`
+
+| Method | Command | Input |
+| --- | --- | --- |
+| PUT | `PutObjectCommand` | `Bucket`, `Key`, `Body` (the bytes), `ContentLength`; when sent, `ContentType` (the `Content-Type` header), `Metadata` (`x-amz-meta-*` headers and query parameters), `IfMatch`, `IfNoneMatch` |
+| GET | `GetObjectCommand` | `Bucket`, `Key`; when sent, `IfMatch`, `IfNoneMatch`, and a `Response*` field per `response-*` query parameter |
+| HEAD | `HeadObjectCommand` | as GET |
+
+The HTTP response follows the call's settlement:
+
+- **Resolved.** PUT answers `200` with an empty body and `ETag` (the
+  result's `ETag`, or the quoted MD5 of the body when it has none). GET
+  answers `200` with the result's `Body` bytes, `Content-Type` (the stored
+  one, `binary/octet-stream` when none), `Content-Length`, `ETag`,
+  `Last-Modified` and one `x-amz-meta-<name>` header per metadata entry.
+  HEAD answers GET's headers without a body (`Content-Length` from the
+  result's `ContentLength`, `0` when it has none). `response-content-type`,
+  `response-content-disposition`, `response-content-language`,
+  `response-content-encoding`, `response-cache-control` and
+  `response-expires` set the matching header. A `Body` answered by a rule
+  may be a `Uint8Array`, a string, an object with `transformToByteArray()`
+  or `transformToString()`, a Node `Readable`, a web `ReadableStream`, or
+  `undefined` (empty); any other `Body` (such as an object-mode `Readable`
+  of numbers) answers `500` `InternalError`.
+- **Rejected.** The status is the error's `$metadata.httpStatusCode` when
+  it is an integer from 300 to 599 (500 otherwise, including when absent),
+  `<Code>` its `name` (`InternalError` when absent, empty or `Error`),
+  `<Message>` its `message`. The backing's errors already carry
+  these: a missing key is `404 NoSuchKey`, a create-only PUT on an
+  existing key `412 PreconditionFailed`, a matching `If-None-Match` GET
+  `304`.
+- **Pending** (parked, or captured and not yet settled). The HTTP response
+  waits for the test to settle the call.
+
+```typescript
+import { GetObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
+
+// The next HTTP PUT answers 503 <Code>SlowDown</Code>; the one after is forwarded.
+s3.probe.command(PutObjectCommand).once().reject(
+    new S3ServiceException({
+        name: "SlowDown",
+        $fault: "server",
+        $metadata: { httpStatusCode: 503 },
+        message: "Reduce your request rate.",
+    }),
+);
+
+// Hold a download until the test lets it through.
+s3.probe.command(GetObjectCommand).once().park();
+// ... the caller's GET is now in flight and unanswered ...
+s3.probe.drainAndForward();
+```
+
+### `onObjectCreated`
+
+When given, `onObjectCreated(event)` is called once for each PUT that
+answers `200` (including one a probe rule answered) and never for any
+other request. It is called before the response is sent and is not
+awaited; a throw or a rejection goes to `console.error` and does not
+change the response. The event has the shape of an S3 `ObjectCreated:Put`
+record, so a test can feed it to whatever reacts to uploads in
+production (for example an SQS consumer, as `{ Records: [event] }`):
+
+```typescript
+interface S3ObjectCreatedEvent {
+    readonly eventVersion: "2.1";
+    readonly eventSource: "aws:s3";
+    readonly awsRegion: string; // the region of the URL's credential scope
+    readonly eventTime: string; // new Date(clock.now()).toISOString()
+    readonly eventName: "ObjectCreated:Put";
+    readonly s3: {
+        readonly s3SchemaVersion: "1.0";
+        readonly bucket: { readonly name: string; readonly arn: string }; // arn:aws:s3:::<name>
+        readonly object: {
+            readonly key: string; // each "/"-separated segment form-urlencoded, "/" kept (see below)
+            readonly size: number; // body bytes
+            readonly eTag: string; // the response ETag without quotes
+        };
+    };
+}
+```
+
+`s3.object.key` encodes each `/`-separated segment of the key as
+`application/x-www-form-urlencoded`, as `URLSearchParams` serializes it
+(space as `+`; ASCII letters, digits and `*-._` kept; every other UTF-8
+byte percent-encoded), and joins them with `/`: `photos/photo (1).jpg` is
+`photos/photo+%281%29.jpg`.
+
+### Lifecycle and opt-in
+
+- **Opt-in.** Nothing listens unless a test calls `serveS3`. Importing
+  this package, creating either adapter and using them in-process start
+  no server. The endpoint binds `127.0.0.1` only.
+- `serveS3` resolves once the server listens, and rejects with the listen
+  error when it cannot (`EADDRINUSE` when `port` is taken). It does not
+  attach itself: `await rig.attach(serveS3({ ... }))`, as for every factory.
+- `endpoint.close()` stops listening and destroys every open socket,
+  including one whose request waits on a parked call (that call stays
+  parked). A second `close()` resolves. `rig.close()` closes an attached
+  endpoint.
+- `endpoint.reset()` changes nothing: the S3 adapter owns the store, and
+  `rig.reset()` resets it.
+
+### Out of scope
+
+- Virtual-hosted-style requests (`<bucket>.localhost`): path-style only, so
+  sign with `forcePathStyle: true`.
+- Header (non-presigned) SigV4 auth: `501`; use `s3.adapter` in-process.
+- Multipart upload, POST policies (browser form uploads), versioning and
+  `Range` (ignored: a ranged GET answers the full body with `200`).
+- CORS, so browser tests cannot use the endpoint yet.
+- Refusing a future `X-Amz-Date`, or an `X-Amz-Expires` above 604800 (the
+  SDK will not mint one): such URLs are accepted.
+- Stored checksums: GET responses carry no `x-amz-checksum-*` headers.
+- SSE, ACL, tagging and storage-class headers on PUT: accepted when
+  signed, not modelled.
+- Interfaces other than loopback.
+- Accepted without being validated:
+  - the credential-scope region: any region is accepted, so a service
+    that signs for the wrong region still passes;
+  - `X-Amz-Security-Token`: any value is accepted (it is still covered by
+    the signature).
+- `transformToString()` / `transformToByteArray()` on a `GetObject` `Body`
+  whose `Readable` was already piped: not refused (the SDK hangs there).
+- Closing a resource whose `rig.attach(promise)` resolves after
+  `rig.close()` has started: `rig.attach(serveS3(...))` on a closed or
+  closing rig throws or rejects, and that endpoint keeps listening (core
+  closes only what it attached). Start endpoints while the rig is open.
+- `400 InvalidURI` for a malformed percent-escape in the path (`%ZZ`): such
+  a request answers `500` `InternalError`.
+- Node's `408` / `413` parse-error answers: a request timeout or a
+  chunk-extension overflow answers `400`.
+
 ## Recorded shape
 
 S3 client calls are recorded as `{ commandName, command, input }`:
@@ -270,9 +585,15 @@ Replaces the older `mock-aws-s3-v3` dependency. Highlights:
 - Dispatches on `command.constructor.name` (string), so the adapter
   works even when the consumer's `@aws-sdk/client-s3` version differs
   from any version this package may have installed transitively.
-- Bodies returned by `GetObject` are `Readable` streams with
-  `transformToString` and `transformToByteArray` helpers, just like the
-  real SDK.
+- Each `GetObject` returns a fresh `Body`: a Node `Readable` with the
+  SDK's `transformToByteArray()`, `transformToString(encoding?)` (UTF-8 by
+  default) and `transformToWebStream()`. As with the SDK, a `Body` can be
+  transformed **once**: after any one helper, every later call to any of
+  the three throws (the async ones reject) `The stream has already been
+  transformed.`, and `transformToWebStream()` throws `The stream has been
+  consumed by other callbacks.` once the `Readable` is flowing (piped,
+  resumed, or given a `data` listener). Read the bytes once and keep them,
+  or send another `GetObject`.
 - **ETag** is the MD5 of the stored body, quoted
   (`"${md5(body)}"`) — real AWS semantics for non-multipart objects.
   Rewriting a key with different bytes yields a different ETag;
