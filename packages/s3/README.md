@@ -541,10 +541,12 @@ byte percent-encoded), and joins them with `/`: `photos/photo (1).jpg` is
     the signature).
 - `transformToString()` / `transformToByteArray()` on a `GetObject` `Body`
   whose `Readable` was already piped: not refused (the SDK hangs there).
-- Closing a resource whose `rig.attach(promise)` resolves after
-  `rig.close()` has started: `rig.attach(serveS3(...))` on a closed or
-  closing rig throws or rejects, and that endpoint keeps listening (core
-  closes only what it attached). Start endpoints while the rig is open.
+- Closing an endpoint the rig refuses, on `@hochgi/test-kit` 2.1.0: from
+  2.1.1, `rig.attach` closes an endpoint it refuses. That is one passed to
+  a closed or closing rig (`attach` throws), and one attached earlier that
+  resolves after `rig.close()` has started (`attach` rejects once it is
+  closed). On core 2.1.0 such an endpoint keeps listening, so start
+  endpoints while the rig is open.
 - `400 InvalidURI` for a malformed percent-escape in the path (`%ZZ`): such
   a request answers `500` `InternalError`.
 - Node's `408` / `413` parse-error answers: a request timeout or a

@@ -5,6 +5,12 @@
  *
  * The opt-in scenario ("no listener exists until serveS3 is called") lives in
  * serve-s3-opt-in.test.ts: it must import the package after its baseline.
+ *
+ * Delta GH-35 (docs/internal/spec/deltas/GH-35-core-close-refused-attach.md)
+ * → MODIFIED "Requirement: Rig lifecycle behaviour", bullet "Refused objects
+ *   are closed" (acceptance item 2): the two serveS3 scenarios, in "An endpoint
+ *   the rig refuses is closed". The core scenarios are in
+ *   packages/core/test/unit/rig-attach-refused.test.ts.
  */
 import { createServer } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
@@ -67,6 +73,13 @@ async function listeningServersSettleTo(count: number, turns = 10): Promise<numb
 }
 
 const CONNECTION_REFUSED = { cause: { code: 'ECONNREFUSED' } };
+
+/** A `fetch` to `url` resolving to the status once the body is read, so an answered poll frees its socket. */
+async function fetchStatus(url: string): Promise<number> {
+    const response = await fetch(url);
+    await response.arrayBuffer();
+    return response.status;
+}
 
 describe('serveS3 starts a loopback endpoint', () => {
     const serve = useServeS3();
@@ -168,6 +181,54 @@ describe('The endpoint closes with the rig', () => {
             await expect(fetch(endpoint.url)).rejects.toMatchObject(CONNECTION_REFUSED);
         } finally {
             await endpoint.close();
+        }
+    });
+});
+
+/** `rig.attach`'s refusal: an `Error` (prototype, name and message compared) whose message is exactly `Harness is closed.`. */
+function refusal(): Error {
+    return new Error('Harness is closed.');
+}
+
+describe('An endpoint the rig refuses is closed', () => {
+    it('a serveS3 endpoint passed to a closed rig stops listening', async () => {
+        const rig = createRig();
+        const s3 = rig.attach(createProbedS3Adapter({ harness: rig, bucket: BUCKET }));
+        await rig.close();
+        const before = await settledListeningServers();
+        const serving = serveS3({ harness: rig, s3, credentials: () => undefined });
+        try {
+            expect(() => rig.attach(serving)).toThrow(refusal());
+            const { url } = await serving;
+
+            await vi.waitFor(() => expect(fetchStatus(url)).rejects.toMatchObject(CONNECTION_REFUSED), {
+                timeout: 2_000,
+                interval: 20,
+            });
+            await vi.waitFor(() => expect(listeningServers()).toBe(before), { timeout: 2_000, interval: 20 });
+        } finally {
+            // The scenario's caller gets no endpoint handle; the test keeps `serving` so a red run leaks no listener.
+            const endpoint = await serving.catch(() => undefined);
+            await endpoint?.close();
+        }
+    });
+
+    it('a serveS3 endpoint that resolves after rig.close is closed before the rejection', async () => {
+        const rig = createRig();
+        const s3 = rig.attach(createProbedS3Adapter({ harness: rig, bucket: BUCKET }));
+        const before = await settledListeningServers();
+        const serving = serveS3({ harness: rig, s3, credentials: () => undefined });
+        try {
+            const p = rig.attach(serving);
+            const refused = expect(p).rejects.toThrow(refusal());
+            await rig.close();
+            await refused;
+
+            expect(listeningServers(), 'listening TCP servers right after the rejection').toBe(before);
+        } finally {
+            await rig.close();
+            const endpoint = await serving.catch(() => undefined);
+            await endpoint?.close();
         }
     });
 });
