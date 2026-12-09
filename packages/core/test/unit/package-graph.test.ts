@@ -7,6 +7,10 @@
  * Delta docs/internal/spec/deltas/P14-pg-drizzle.md (acceptance item 3) adds
  * packages/pg-drizzle: 14 package dirs, 12 core consumers.
  *
+ * Delta docs/internal/spec/deltas/GH-33-s3-serve-presigned.md (acceptance
+ * items 9 and 10) floors s3's core peer at ^2.1.0 and adds the "manifests"
+ * scenario.
+ *
  * Reads the manifests off disk rather than through a resolver, so a stale
  * node_modules tree cannot make this pass.
  */
@@ -46,12 +50,22 @@ const CORE_CONSUMERS = [
     'sqs',
 ] as const;
 
+/**
+ * Each consumer's core peer is floored at the lowest core minor its surface or
+ * documented usage needs (delta GH-33: the s3 README attaches `serveS3`, which
+ * needs 2.1's widened `attach`).
+ */
+function corePeerRange(dir: (typeof CORE_CONSUMERS)[number]): string {
+    return dir === 's3' ? '^2.1.0' : '^2.0.0';
+}
+
 interface Manifest {
     readonly name?: string;
     readonly version?: string;
     readonly dependencies?: Record<string, string>;
     readonly devDependencies?: Record<string, string>;
     readonly peerDependencies?: Record<string, string>;
+    readonly peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
 }
 
 function packageDirs(): readonly string[] {
@@ -98,9 +112,12 @@ describe('Scenario: core is a peer, never a direct dependency', () => {
         expect(Object.keys(manifests.get(dir)?.dependencies ?? {})).not.toContain(CORE);
     });
 
-    it.each(CORE_CONSUMERS)('packages/%s declares @hochgi/test-kit in peerDependencies at ^2.0.0', (dir) => {
-        expect(manifests.get(dir)?.peerDependencies?.[CORE]).toBe('^2.0.0');
-    });
+    it.each(CORE_CONSUMERS.map((dir) => [dir, corePeerRange(dir)] as const))(
+        'packages/%s declares @hochgi/test-kit in peerDependencies at %s',
+        (dir, range) => {
+            expect(manifests.get(dir)?.peerDependencies?.[CORE]).toBe(range);
+        },
+    );
 
     it('the set of packages peer-depending on core is exactly the 12 consumers', () => {
         const peers = dirs.filter((dir) => manifests.get(dir)?.peerDependencies?.[CORE] !== undefined).sort();
@@ -143,5 +160,42 @@ describe('Scenario: internal sibling ranges are floored at the minor in use', ()
             }
         }
         expect(misplaced).toEqual([]);
+    });
+});
+
+/** `x.y.z` → [x, y, z]; NaN parts fail every comparison below. */
+function versionParts(version: string | undefined): readonly number[] {
+    return (version ?? '').split('.').map(Number);
+}
+
+/** Same major as `floor` and not below it. */
+function onMajorAtLeast(version: string | undefined, floor: string): boolean {
+    const [major, minor, patch] = versionParts(version);
+    const [floorMajor, floorMinor, floorPatch] = versionParts(floor);
+    if (major !== floorMajor) return false;
+    if (minor !== floorMinor) return minor > floorMinor;
+    return patch >= floorPatch;
+}
+
+/**
+ * The delta names s3 2.2.0 and core 2.1.0. Following "Do not pin an exact
+ * version string in a spec or a test" (core-public-api.md), this asserts the
+ * release floors on major 2: a later patch must not turn main red. The
+ * exact values at release time are phase 4's to check.
+ */
+describe('Scenario: manifests', () => {
+    it('s3 is on 2.x at or above 2.2.0 with no dependencies and exactly its three peers; core is on 2.x at or above 2.1.0', () => {
+        const s3 = manifests.get('s3');
+        const core = manifests.get('core');
+        expect(onMajorAtLeast(s3?.version, '2.2.0'), `packages/s3 version ${s3?.version}`).toBe(true);
+        expect(s3?.dependencies).toBeUndefined();
+        expect(Object.keys(s3?.peerDependencies ?? {}).sort()).toEqual([
+            '@aws-sdk/client-s3',
+            '@aws-sdk/s3-request-presigner',
+            CORE,
+        ]);
+        expect(s3?.peerDependencies?.[CORE]).toBe('^2.1.0');
+        expect(s3?.peerDependenciesMeta?.['@aws-sdk/s3-request-presigner']?.optional).toBe(true);
+        expect(onMajorAtLeast(core?.version, '2.1.0'), `packages/core version ${core?.version}`).toBe(true);
     });
 });

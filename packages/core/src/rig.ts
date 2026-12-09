@@ -8,7 +8,7 @@ import type { Duration } from './duration.js';
 import { milliseconds, seconds } from './duration.js';
 import { autoDetectClock, type Clock } from './clock.js';
 import { errors } from './errors.js';
-import type { PendingCallBase, ProbedAdapter, Selection } from './types.js';
+import type { PendingCallBase, ProbedAdapter, ProbedResource, Selection } from './types.js';
 
 // Helper alias: any selection regardless of pending type.
 type AnySelection = Selection<unknown, PendingCallBase<unknown>>;
@@ -59,8 +59,12 @@ export interface Rig {
     readonly defaultTimeout: Duration;
     readonly safetyTimeout: Duration | null;
     readonly expect: RigExpectations;
-    attach<T extends ProbedAdapter<unknown, unknown>>(adapter: T): T;
-    attach<T extends ProbedAdapter<unknown, unknown>>(adapter: Promise<T>): Promise<T>;
+    /**
+     * Registers a probed adapter, or a lifecycle-only resource (`reset()` +
+     * `close()`, no `adapter` / `probe`), for `reset()` and `close()`.
+     */
+    attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: T): T;
+    attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: Promise<T>): Promise<T>;
     reset(options?: { keepRules?: boolean }): Promise<void>;
     close(): Promise<void>;
 }
