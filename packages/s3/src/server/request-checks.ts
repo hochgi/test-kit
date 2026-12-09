@@ -1,5 +1,5 @@
 /**
- * Checks 1–10 of `serveS3`, in the delta's order: everything decided from
+ * Checks 1–12 of `serveS3`, in the delta's order: everything decided from
  * the request line and headers, before the body is read. Each failure throws
  * the S3 refusal for it; a request that passes becomes an `AdmittedRequest`.
  */
@@ -45,6 +45,7 @@ export function admitRequest(req: IncomingMessage, policy: AdmissionPolicy): Adm
     if (bucket !== policy.bucket) {
         throw s3Refusal(404, 'NoSuchBucket', `The specified bucket does not exist (${bucket}).`);
     }
+    if (method === 'PUT') requireFramedBody(req.headers);
     return { method, bucket, key, region: auth.region, query: signed.query, headers: req.headers };
 }
 
@@ -108,4 +109,14 @@ function objectPath(rawPath: string): { readonly bucket: string; readonly key: s
         throw s3Refusal(501, 'NotImplemented', 'Bucket-level operations are not served: the path needs a key.');
     }
     return { bucket: decodeURIComponent(rawBucket), key };
+}
+
+/** Checks 11 and 12: a PUT body framed by `Content-Length`, not chunked. */
+function requireFramedBody(headers: IncomingMessage['headers']): void {
+    if (headers['transfer-encoding'] !== undefined) {
+        throw s3Refusal(501, 'NotImplemented', 'A header you provided implies functionality that is not implemented');
+    }
+    if (headers['content-length'] === undefined) {
+        throw s3Refusal(411, 'MissingContentLength', 'You must provide the Content-Length HTTP header.');
+    }
 }

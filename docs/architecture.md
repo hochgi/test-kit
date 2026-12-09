@@ -251,18 +251,21 @@ the S3 adapter.
   reader for presigned URLs in assertions.
 - `server/serve-s3.ts`: `serveS3(...)`, its option and endpoint types, the
   listener lifecycle, and the per-request pipeline.
-- `server/request-checks.ts`: checks 1–10 (auth parameters, access key,
-  signature, unsigned headers, expiry, method, path, bucket).
+- `server/request-checks.ts`: checks 1–12 (auth parameters, access key,
+  signature, unsigned headers, expiry, method, path, bucket, PUT framing:
+  no `Transfer-Encoding`, a `Content-Length`).
 - `server/sigv4-query.ts`: SigV4 query parameters and signature
   re-derivation (pure).
-- `server/checksums.ts`: check 12; pure CRC32 / CRC32C / CRC64-NVME,
-  SHA-256 / SHA-1 through `node:crypto`.
+- `server/checksums.ts`: checks 14–15 (`Content-MD5` form, then every
+  digest); pure CRC32 / CRC32C / CRC64-NVME, MD5 / SHA-256 / SHA-1 through
+  `node:crypto`.
 - `server/object-requests.ts`: an admitted request as one `PutObject` /
   `GetObject` / `HeadObject` command, and the HTTP response from its result.
 - `server/response-body.ts`: the bytes of a resolved `GetObject` `Body`.
 - `server/object-created.ts`: `S3ObjectCreatedEvent` and the
   `onObjectCreated` call.
-- `server/s3-errors.ts`: S3 refusals, error mapping and the XML error body.
+- `server/s3-errors.ts`: S3 refusals, the mapping of a rejected call (and
+  `500 InternalError` for any other failure) and the XML error body.
 - `index.ts`: re-exports.
 
 Two factories live in one package because they share the `S3Call`

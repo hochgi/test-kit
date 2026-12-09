@@ -17,7 +17,7 @@ export interface S3ObjectCreatedEvent {
         /** `arn` is `arn:aws:s3:::<name>`. */
         readonly bucket: { readonly name: string; readonly arn: string };
         readonly object: {
-            /** URL-encoded as S3 does: per segment, '/' kept, space as '+'. */
+            /** Each `/`-separated segment form-urlencoded (as `URLSearchParams` serializes), `/` kept. */
             readonly key: string;
             /** Body bytes. */
             readonly size: number;
@@ -74,10 +74,21 @@ function logCallbackError(error: unknown): void {
     console.error('serveS3: onObjectCreated failed:', error);
 }
 
-/** S3's event encoding of a key: per `/`-segment, form-style (space as `+`). */
+/**
+ * S3's event encoding of a key: each `/`-segment as
+ * `application/x-www-form-urlencoded`, which keeps ASCII alphanumerics and
+ * `*-._`, writes space as `+` and percent-encodes every other UTF-8 byte.
+ * `encodeURIComponent` also keeps `!'()~`, so those are encoded here. It
+ * never throws: the key is `decodeURIComponent` of a `req.url` Node reads as
+ * latin1, which yields no lone surrogate.
+ */
 function eventKey(key: string): string {
     return key
         .split('/')
-        .map((segment) => encodeURIComponent(segment).replace(/%20/g, '+'))
+        .map((segment) =>
+            encodeURIComponent(segment)
+                .replace(/[!'()~]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+                .replace(/%20/g, '+'),
+        )
         .join('/');
 }

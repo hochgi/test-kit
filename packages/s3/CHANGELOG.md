@@ -6,15 +6,27 @@
 
 - `serveS3(options)`: an opt-in loopback S3 endpoint (`http://127.0.0.1:<port>`)
   that serves presigned URLs minted by the real `getSignedUrl` for
-  `PutObject`, `GetObject` and `HeadObject`. Each request is checked as S3
-  checks it (SigV4 query signature, access key, unsigned `x-amz-*` headers,
-  expiry against the rig's clock or a `clock` option, method, path, bucket,
-  body length, `x-amz-checksum-*`) and, when admitted, becomes one
-  `s3.adapter.send(command)`, so rules, `expect.*` and `calls` on `s3.probe`
-  apply to HTTP callers. Attach it with `await rig.attach(serveS3({ ... }))`.
+  `PutObject`, `GetObject` and `HeadObject`. Each request goes through
+  fifteen checks, in order, each answered with S3's status and code:
+  well-formed SigV4 query parameters (credential scope for `s3` on the
+  `X-Amz-Date` day, a real UTC `X-Amz-Date`, no repeated parameter), access
+  key, SigV4 query signature, unsigned `x-amz-*` headers, expiry against
+  the rig's clock or a `clock` option, method, path, bucket, then for a PUT
+  no chunked `Transfer-Encoding` (501 `NotImplemented`), a `Content-Length`
+  (411 `MissingContentLength`), the body length, a well-formed
+  `Content-MD5` (400 `InvalidDigest`), and `Content-MD5` and
+  `x-amz-checksum-*` matching the body (400 `BadDigest`). An admitted
+  request becomes one `s3.adapter.send(command)`, so rules, `expect.*` and
+  `calls` on `s3.probe` apply to HTTP callers. A rejected call answers its
+  `$metadata.httpStatusCode` when that is an integer from 300 to 599, else
+  500; any other failure inside the endpoint answers 500 `InternalError`,
+  and a request Node cannot parse gets Node's default 431 / 400. Attach it
+  with `await rig.attach(serveS3({ ... }))`.
 - The types `ServeS3Options`, `S3Endpoint` (a `ProbedResource` with `url`)
   and `S3ObjectCreatedEvent` (the `ObjectCreated:Put` record passed to the
-  optional `onObjectCreated` callback after each successful PUT).
+  optional `onObjectCreated` callback after each successful PUT; its
+  `s3.object.key` is form-urlencoded per `/` segment, as `URLSearchParams`
+  serializes).
 - `Body.transformToWebStream()` on `GetObject` bodies from the in-memory
   backing: a `ReadableStream<Uint8Array>` over the stored bytes.
 

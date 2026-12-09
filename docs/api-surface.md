@@ -1625,7 +1625,7 @@ export interface S3ObjectCreatedEvent {
         readonly s3SchemaVersion: '1.0';
         readonly bucket: { readonly name: string; readonly arn: string }; // arn:aws:s3:::<name>
         readonly object: {
-            readonly key: string; // URL-encoded as S3 does: per segment, '/' kept, space as '+'
+            readonly key: string; // each '/'-separated segment form-urlencoded (as URLSearchParams does), '/' kept
             readonly size: number; // body bytes
             readonly eTag: string; // the response ETag without quotes
         };
@@ -1650,7 +1650,7 @@ Behavior:
   | --- | --- | --- |
   | 1 | No `Authorization` header | 501 `NotImplemented` |
   | 2 | The query has `X-Amz-Algorithm` or `X-Amz-Signature` | 403 `AccessDenied` |
-  | 3 | Well-formed SigV4 query parameters | 400 `AuthorizationQueryParametersError` |
+  | 3 | Well-formed SigV4 query parameters: algorithm `AWS4-HMAC-SHA256`; a five-part `X-Amz-Credential` scoped to service `s3` on the `X-Amz-Date` day; `X-Amz-Date` a real UTC instant; integer `X-Amz-Expires`; `X-Amz-SignedHeaders` and `X-Amz-Signature` present; no SigV4 parameter repeated (any letter case) | 400 `AuthorizationQueryParametersError` |
   | 4 | `credentials(accessKeyId)` returns a secret | 403 `InvalidAccessKeyId` |
   | 5 | The re-derived SigV4 query signature (`UNSIGNED-PAYLOAD`) matches | 403 `SignatureDoesNotMatch` |
   | 6 | Every `x-amz-*` request header is in `X-Amz-SignedHeaders` | 403 `AccessDenied` |
@@ -1658,8 +1658,19 @@ Behavior:
   | 8 | Method is `GET`, `HEAD` or `PUT` | 405 `MethodNotAllowed` |
   | 9 | The path has a non-empty key | 501 `NotImplemented` |
   | 10 | The bucket is `s3.bucket` | 404 `NoSuchBucket` |
-  | 11 | PUT: the body has `Content-Length` bytes | 400 `IncompleteBody` |
-  | 12 | PUT: every supplied `x-amz-checksum-{crc64nvme,crc32,crc32c,sha256,sha1}` (header or query) matches the body | 400 `BadDigest` |
+  | 11 | PUT: no `Transfer-Encoding` (no chunked upload) | 501 `NotImplemented` |
+  | 12 | PUT: a `Content-Length` header | 411 `MissingContentLength` |
+  | 13 | PUT: the body has `Content-Length` bytes | 400 `IncompleteBody` |
+  | 14 | PUT: `Content-MD5`, if sent, is the base64 of 16 bytes | 400 `InvalidDigest` |
+  | 15 | PUT: `Content-MD5` and every supplied `x-amz-checksum-{crc64nvme,crc32,crc32c,sha256,sha1}` (header or query) match the body | 400 `BadDigest` |
+
+- A request Node's HTTP parser cannot read (other than check 13's short
+  body) gets Node's default answer: `431` for oversized headers, else
+  `400`, with `Connection: close`; the socket is closed.
+- A failure that is not the call's settlement (a throwing `credentials`, a
+  header value Node cannot write) answers `500` `InternalError` with its
+  message, or destroys the socket once the response has started. No
+  request leaves an unhandled rejection or a response that never ends.
 
 - Commands: PUT → `PutObjectCommand` (`Bucket`, `Key`, `Body`,
   `ContentLength`, and when sent `ContentType`, `Metadata` from
@@ -1677,15 +1688,19 @@ Behavior:
   matching header. `Body` may be a `Uint8Array`, a string, an object with
   `transformToByteArray()` or `transformToString()`, a Node `Readable`, a web
   `ReadableStream`, or `undefined`.
-- Rejected: status from `$metadata.httpStatusCode` (500 when absent),
-  `<Code>` from `name` (`InternalError` when absent or `Error`), `<Message>`
-  from `message`. Pending (parked, captured): the response waits.
+- Rejected: status from `$metadata.httpStatusCode` when it is an integer
+  from 300 to 599 (else 500), `<Code>` from `name` (`InternalError` when
+  absent, empty or `Error`), `<Message>` from `message`. Pending (parked,
+  captured): the response waits.
 - Errors have `Content-Type: application/xml` and an S3 XML body
   (`<Error><Code>…</Code><Message>…</Message></Error>`); HEAD errors and
   `304` have the status only.
 - `onObjectCreated` runs once per PUT answered `200` (including one a probe
-  rule answered), before the response is written, and is not awaited. A
+  rule answered), before the response is sent, and is not awaited. A
   throw or rejection goes to `console.error`; the response is unchanged.
+  `s3.object.key` is each `/`-separated key segment serialized as
+  `application/x-www-form-urlencoded` (as `URLSearchParams` does), joined
+  with `/`.
 - `close()` stops listening and destroys every socket, including one held
   by a parked call, without waiting for that call; a second `close()`
   resolves. `rig.close()` closes an attached endpoint. `reset()` is a no-op.

@@ -1,7 +1,7 @@
 /**
  * An admitted `serveS3` request as exactly one command on the probed S3
  * adapter, and the HTTP response from its resolution. A rejection propagates
- * to the caller, which writes it as an S3 error.
+ * to the caller as its `S3ErrorAnswer`, which the caller writes.
  */
 import { createHash } from 'node:crypto';
 import type { OutgoingHttpHeaders, ServerResponse } from 'node:http';
@@ -14,11 +14,11 @@ import {
 } from '@aws-sdk/client-s3';
 import type { Clock } from '@hochgi/test-kit';
 import type { ProbedS3Adapter } from '../s3-client/factory.js';
-import { verifyChecksums } from './checksums.js';
+import { verifyDigests } from './checksums.js';
 import { objectCreatedEvent, reportObjectCreated, type S3ObjectCreatedEvent } from './object-created.js';
 import type { AdmittedRequest } from './request-checks.js';
 import { responseBodyBytes } from './response-body.js';
-import { isRecord } from './s3-errors.js';
+import { isRecord, rejectionAnswer } from './s3-errors.js';
 
 export interface ObjectService {
     readonly s3: ProbedS3Adapter;
@@ -51,22 +51,29 @@ export async function serveObject(
     }
 }
 
-/** Check 12, then `PutObjectCommand`; a 200 reports `onObjectCreated` before it is written. */
+/**
+ * Checks 14 and 15, then `PutObjectCommand`. A 200 reports
+ * `onObjectCreated` after its headers are set (so one Node cannot write
+ * answers 500 and reports nothing) and before anything is sent: `writeHead`
+ * sends nothing until `end()`.
+ */
 async function putObject(
     service: ObjectService,
     request: AdmittedRequest,
     body: Buffer,
     res: ServerResponse,
 ): Promise<void> {
-    verifyChecksums(body, request.headers, request.query);
-    const result: unknown = await service.s3.adapter.send(new PutObjectCommand(putInput(request, body)));
+    verifyDigests(body, request.headers, request.query);
+    const command = new PutObjectCommand(putInput(request, body));
+    const result = await settle(() => service.s3.adapter.send(command));
     const etag = stringField(result, 'ETag') ?? `"${createHash('md5').update(body).digest('hex')}"`;
+    res.writeHead(200, { ETag: etag, 'Content-Length': 0 });
     if (service.onObjectCreated !== undefined) {
         const { region, bucket, key } = request;
         const event = objectCreatedEvent({ region, bucket, key, size: body.length, etag, at: service.clock.now() });
         reportObjectCreated(service.onObjectCreated, event);
     }
-    res.writeHead(200, { ETag: etag, 'Content-Length': 0 }).end();
+    res.end();
 }
 
 /** `GetObjectCommand` / `HeadObjectCommand`; HEAD answers GET's headers without the body. */
@@ -74,14 +81,25 @@ async function readObject(service: ObjectService, request: AdmittedRequest, res:
     const input = readInput(request);
     const { adapter } = service.s3;
     if (request.method === 'HEAD') {
-        const result: unknown = await adapter.send(new HeadObjectCommand(input));
+        const command = new HeadObjectCommand(input);
+        const result = await settle(() => adapter.send(command));
         const length = numberField(result, 'ContentLength') ?? 0;
         res.writeHead(200, { ...objectHeaders(result, request.query), 'Content-Length': length }).end();
         return;
     }
-    const result: unknown = await adapter.send(new GetObjectCommand(input));
+    const command = new GetObjectCommand(input);
+    const result = await settle(() => adapter.send(command));
     const bytes = await responseBodyBytes(field(result, 'Body'));
     res.writeHead(200, { ...objectHeaders(result, request.query), 'Content-Length': bytes.length }).end(bytes);
+}
+
+/** The call's result, or its failure (a throw or a rejection) as the S3 answer for it. */
+async function settle(call: () => Promise<unknown>): Promise<unknown> {
+    try {
+        return await call();
+    } catch (error) {
+        throw rejectionAnswer(error);
+    }
 }
 
 function putInput(request: AdmittedRequest, body: Buffer): PutObjectCommandInput {

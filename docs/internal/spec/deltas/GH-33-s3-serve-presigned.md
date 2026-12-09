@@ -765,7 +765,9 @@ before this change they were repeatable, which the SDK's are not.
 | Core CHANGELOG | Core's 2.1.0 is described in the PR and the s3 CHANGELOG only |
 | Validating the credential-scope region (an optional `region` option) | Any region is accepted; a SUT signing for the wrong region passes |
 | Validating `X-Amz-Security-Token` | Any token value is accepted (it is still covered by the signature) |
-| Core closing a resource whose `attach(promise)` resolves after `rig.close()` | A `serveS3` passed to a closed (or closing) rig keeps listening; existing core behaviour, now with an OS handle |
+| Core closing a resource whose `attach(promise)` resolves after `rig.close()` | A `serveS3` passed to a closed (or closing) rig keeps listening, and `attach` throws or rejects so the caller never gets the endpoint to close; existing core behaviour, now with an OS handle |
+| `400 InvalidURI` for a malformed percent-escape in the path (`%ZZ`) | Answers `500 InternalError` instead |
+| Node's 408 / 413 parse-error answers | Request timeouts and chunk-extension overflows answer `400` |
 
 ## Acceptance mapping
 

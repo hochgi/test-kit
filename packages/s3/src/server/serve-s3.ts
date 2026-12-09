@@ -1,9 +1,9 @@
 /**
  * `serveS3`: a loopback HTTP endpoint that serves presigned S3 URLs over a
- * probed S3 adapter. Each request is checked as S3 checks it (SigV4 query
- * auth, expiry on the injected clock, body length, checksums) and, when
- * admitted, becomes one `s3.adapter.send(command)`, so the probe's rules,
- * expectations and `calls` apply to HTTP callers.
+ * probed S3 adapter. Each request goes through the delta's checks (SigV4
+ * query auth, expiry on the injected clock, body framing and length,
+ * digests) and, when admitted, becomes one `s3.adapter.send(command)`, so
+ * the probe's rules, expectations and `calls` apply to HTTP callers.
  *
  * Opt-in: nothing listens until a test calls `serveS3`.
  */
@@ -61,7 +61,7 @@ export async function serveS3(options: ServeS3Options): Promise<S3Endpoint> {
         readingBody: new Set(),
     };
     const server = createServer((req, res) => void handleRequest(endpoint, req, res));
-    server.on('clientError', (_error: Error, socket: Duplex) => answerClientError(endpoint, socket));
+    server.on('clientError', (error: Error, socket: Duplex) => answerClientError(endpoint, error, socket));
     await listen(server, options.port ?? 0);
     // Listening on a TCP host and port, so the address is an AddressInfo (never a pipe name or null).
     const { port } = server.address() as AddressInfo;
@@ -76,15 +76,37 @@ export async function serveS3(options: ServeS3Options): Promise<S3Endpoint> {
     };
 }
 
-/** Checks 1–10, the body (check 11 is the clientError path), then the object command. */
+/** Never rejects: any failure is answered as an S3 error, or ends in a destroyed response. */
 async function handleRequest(endpoint: Endpoint, req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
-        const request = admitRequest(req, endpoint.policy);
-        const body = await readBody(endpoint, req);
-        if (body === undefined) return;
-        await serveObject(endpoint.service, request, body, res);
+        await serveRequest(endpoint, req, res);
     } catch (error) {
-        writeS3Error(res, req.method, error);
+        answerFailure(res, req.method, error);
+    }
+}
+
+/** Checks 1–12, the body (check 13 is the clientError path), then checks 14–15 and the object command. */
+async function serveRequest(endpoint: Endpoint, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const request = admitRequest(req, endpoint.policy);
+    const body = await readBody(endpoint, req);
+    if (body === undefined) return;
+    await serveObject(endpoint.service, request, body, res);
+}
+
+/**
+ * The S3 error for `error` while the response has sent nothing; once its
+ * headers are out, or when writing the error fails too, the socket is
+ * destroyed, so the caller sees the response end either way.
+ */
+function answerFailure(res: ServerResponse, method: string | undefined, error: unknown): void {
+    if (res.headersSent) {
+        res.destroy();
+        return;
+    }
+    try {
+        writeS3Error(res, method, error);
+    } catch {
+        res.destroy();
     }
 }
 
@@ -106,13 +128,26 @@ async function readBody(endpoint: Endpoint, req: IncomingMessage): Promise<Buffe
     }
 }
 
-/** Check 11 for a body cut short; any other malformed request just loses its socket. */
-function answerClientError(endpoint: Endpoint, socket: Duplex): void {
-    if (endpoint.readingBody.has(socket)) {
-        socket.end(rawIncompleteBodyResponse());
+/** Node's own answers to a request its parser cannot read (`http`'s default `clientError` handling). */
+const HEADER_OVERFLOW_RESPONSE = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n';
+const BAD_REQUEST_RESPONSE = 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n';
+
+/**
+ * Check 13 for a body cut short; any other request Node cannot parse gets
+ * Node's default answer. Either way the socket is closed once the answer is
+ * flushed (at once if it can no longer be written).
+ */
+function answerClientError(endpoint: Endpoint, error: Error, socket: Duplex): void {
+    if (!socket.writable) {
+        socket.destroy();
         return;
     }
-    socket.destroy();
+    socket.end(clientErrorResponse(endpoint, error, socket), () => socket.destroy());
+}
+
+function clientErrorResponse(endpoint: Endpoint, error: Error, socket: Duplex): string {
+    if (endpoint.readingBody.has(socket)) return rawIncompleteBodyResponse();
+    return 'code' in error && error.code === 'HPE_HEADER_OVERFLOW' ? HEADER_OVERFLOW_RESPONSE : BAD_REQUEST_RESPONSE;
 }
 
 function listen(server: Server, port: number): Promise<void> {
