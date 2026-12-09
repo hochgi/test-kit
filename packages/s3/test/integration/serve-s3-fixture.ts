@@ -90,6 +90,8 @@ export interface StartServeS3Options {
     readonly clock?: Clock;
     readonly port?: number;
     readonly onObjectCreated?: ServeS3Options['onObjectCreated'];
+    /** Replaces the lookup in `secrets` (which is then unused), e.g. with a callback that throws. */
+    readonly credentials?: ServeS3Options['credentials'];
     /** Region of the fixture's signing client (and so of the credential scope). */
     readonly region?: string;
 }
@@ -111,6 +113,7 @@ function serveOptionsFrom(options: StartServeS3Options): Partial<ServeS3Options>
         ...(options.clock !== undefined ? { clock: options.clock } : {}),
         ...(options.port !== undefined ? { port: options.port } : {}),
         ...(options.onObjectCreated !== undefined ? { onObjectCreated: options.onObjectCreated } : {}),
+        ...(options.credentials !== undefined ? { credentials: options.credentials } : {}),
     };
 }
 
@@ -172,6 +175,11 @@ export function useServeS3(options: StartServeS3Options = {}): { readonly curren
 /** `"<md5 hex>"`, the ETag S3 gives a non-multipart object. */
 export function md5Etag(bytes: Uint8Array): string {
     return `"${createHash('md5').update(bytes).digest('hex')}"`;
+}
+
+/** The `Content-MD5` header value: base64 of the 16 MD5 bytes. */
+export function md5Base64(bytes: Uint8Array): string {
+    return createHash('md5').update(bytes).digest('base64');
 }
 
 export function sha256Base64(bytes: Uint8Array): string {
@@ -253,4 +261,56 @@ export function track(promise: Promise<unknown>): { readonly settled: boolean } 
 
 export function delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Bound (real timers) for a `fetch` that a red endpoint may never answer, so the test fails fast. */
+export const HANG_BOUND_MS = 2_000;
+
+export interface UnhandledRejections {
+    /** Waits a macrotask (so a late rejection is reported), then asserts none was. */
+    expectNone(): Promise<void>;
+    /**
+     * Runs `run`, then `expectNone()` even when `run` failed: a request that
+     * hangs or breaks usually does so because of the rejection, so that is
+     * what a red test reports.
+     */
+    during<T>(run: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * Records every `unhandledRejection` reported while a test runs: the
+ * listener is added in beforeEach and removed in afterEach. The listener
+ * hides rejections from Vitest's own report, so afterEach fails the test on
+ * any that no `expectNone()` took.
+ */
+export function useUnhandledRejections(): UnhandledRejections {
+    const reasons: unknown[] = [];
+    const record = (reason: unknown): void => {
+        reasons.push(reason);
+    };
+    const expectNoneSoFar = (): void => {
+        expect(reasons.splice(0).map(String), 'unhandled rejections during the test').toEqual([]);
+    };
+    const expectNone = async (): Promise<void> => {
+        await delay(20);
+        expectNoneSoFar();
+    };
+    beforeEach(() => {
+        reasons.length = 0;
+        process.on('unhandledRejection', record);
+    });
+    afterEach(() => {
+        process.off('unhandledRejection', record);
+        expectNoneSoFar();
+    });
+    return {
+        expectNone,
+        async during(run) {
+            try {
+                return await run();
+            } finally {
+                await expectNone();
+            }
+        },
+    };
 }

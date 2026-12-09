@@ -319,7 +319,8 @@ SHALL leave an unhandled rejection or a response that never ends.
 - **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
 
 #### Scenario: an impossible X-Amz-Date
-- **WHEN** a minted URL's `X-Amz-Date` is replaced by `20261301T000000Z` (and, separately, `20261209T235960Z`)
+- **WHEN** a minted URL's `X-Amz-Date` is replaced by `20261301T000000Z` (and, separately, `20261209T235960Z`),
+  with the `X-Amz-Credential` date part moved to the replaced value's day so only the real-instant rule can refuse it
 - **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
 
 #### Scenario: a repeated SigV4 parameter
@@ -444,7 +445,8 @@ callers. The response SHALL follow the call's settlement:
 - **THEN** it answers `500` with `<Code>InternalError</Code>` and `<Message>boom</Message>`
 
 #### Scenario: a rejection with no name is an internal error
-- **GIVEN** `s3.probe.command(GetObjectCommand).once().reject({ message: 'nameless' })`
+- **GIVEN** `s3.probe.command(GetObjectCommand).once().reject(Object.assign(new Error('nameless'), { name: '' }))`
+  (core's `reject` turns a non-`Error` into `new Error(String(value))`, so an empty name is the only nameless shape that reaches the endpoint)
 - **WHEN** a valid GET is made
 - **THEN** it answers `500` with `<Code>InternalError</Code>` and `<Message>nameless</Message>`
 

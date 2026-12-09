@@ -10,6 +10,7 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceExcepti
 import { seconds } from '@hochgi/test-kit';
 import {
     BUCKET,
+    HANG_BOUND_MS,
     delay,
     expectS3Error,
     expectStatus,
@@ -18,6 +19,8 @@ import {
     request,
     track,
     useServeS3,
+    useUnhandledRejections,
+    type HttpResult,
 } from './serve-s3-fixture.js';
 
 const serve = useServeS3();
@@ -127,6 +130,18 @@ describe('a rejected call sets the HTTP error', () => {
         expect(text).toContain('<Message>boom</Message>');
     });
 
+    it('a rejection with no name is an internal error', async () => {
+        const { s3, sign } = serve.current;
+        s3.probe
+            .command(GetObjectCommand)
+            .once()
+            .reject(Object.assign(new Error('nameless'), { name: '' }));
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
+
+        const text = expectS3Error(await request(url), 500, 'InternalError');
+        expect(text).toContain('<Message>nameless</Message>');
+    });
+
     it('create-only PUT', async () => {
         const { sign } = serve.current;
         const url = await sign(new PutObjectCommand({ Bucket: BUCKET, Key: 'once.txt', IfNoneMatch: '*' }));
@@ -155,6 +170,38 @@ describe('a rejected call sets the HTTP error', () => {
         const result = await request(url, { headers: { 'if-none-match': etag } });
         expectStatus(result, 304);
         expect(result.body).toHaveLength(0);
+    });
+});
+
+describe('a rejected call whose status is not an HTTP error status', () => {
+    const rejections = useUnhandledRejections();
+
+    /** Rejects the next GetObject with `httpStatusCode` and makes a valid GET, bounded so a hang fails fast. */
+    async function getRejectedWith(httpStatusCode: number): Promise<HttpResult> {
+        const { s3, sign } = serve.current;
+        s3.probe
+            .command(GetObjectCommand)
+            .once()
+            .reject(
+                new S3ServiceException({ name: 'Odd', $fault: 'server', $metadata: { httpStatusCode }, message: 'x' }),
+            );
+        const url = await sign(new GetObjectCommand({ Bucket: BUCKET, Key: 'k.txt' }));
+        return request(url, { signal: AbortSignal.timeout(HANG_BOUND_MS) });
+    }
+
+    it.each([0, 1000, 101, Number.NaN])('an out-of-range status falls back to 500: %s', async (httpStatusCode) => {
+        expectS3Error(await rejections.during(() => getRejectedWith(httpStatusCode)), 500, 'Odd');
+    });
+
+    // Requirement line: "status from the error's $metadata.httpStatusCode when it is an integer from 300 to 599, else 500".
+    it.each([
+        { httpStatusCode: 299, answered: 500 },
+        { httpStatusCode: 300, answered: 300 },
+        { httpStatusCode: 599, answered: 599 },
+        { httpStatusCode: 600, answered: 500 },
+        { httpStatusCode: 503.5, answered: 500 },
+    ])('only an integer from 300 to 599 is kept: $httpStatusCode → $answered', async ({ httpStatusCode, answered }) => {
+        expectS3Error(await rejections.during(() => getRejectedWith(httpStatusCode)), answered, 'Odd');
     });
 });
 

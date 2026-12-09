@@ -98,6 +98,38 @@ describe('onObjectCreated reports each successful PUT', () => {
     });
 });
 
+describe('onObjectCreated: s3.object.key is form-urlencoded per segment', () => {
+    /** PUTs `BYTES` to each key in turn and returns the event keys the spy saw. */
+    async function eventKeysFor(keys: readonly string[]): Promise<readonly string[]> {
+        const onObjectCreated = eventSpy();
+        await withServeS3({ onObjectCreated }, async ({ sign }) => {
+            for (const key of keys) {
+                expectStatus(await put(await sign(new PutObjectCommand({ Bucket: BUCKET, Key: key })), BYTES), 200);
+            }
+        });
+        return onObjectCreated.mock.calls.map(([event]) => event.s3.object.key);
+    }
+
+    it('event keys are form-urlencoded per segment', async () => {
+        const keys = await eventKeysFor(['photos/photo (1).jpg', "a!'()*~b.txt"]);
+        expect(keys).toEqual(['photos/photo+%281%29.jpg', 'a%21%27%28%29*%7Eb.txt']);
+    });
+
+    // Requirement line: each '/'-separated segment "serialized as application/x-www-form-urlencoded
+    // (as URLSearchParams does …)", joined with '/'. URLSearchParams is the oracle the requirement names.
+    it('every printable ASCII character and non-ASCII text is encoded as URLSearchParams does', async () => {
+        const printable = Array.from({ length: 0x7f - 0x20 }, (_, offset) => String.fromCharCode(0x20 + offset));
+        const keys = [printable.filter((char) => char !== '/').join(''), 'dir é/日本 😀.txt'];
+        const formEncoded = (key: string): string =>
+            key
+                .split('/')
+                .map((segment) => new URLSearchParams([['', segment]]).toString().slice(1))
+                .join('/');
+
+        expect(await eventKeysFor(keys)).toEqual(keys.map(formEncoded));
+    });
+});
+
 describe('onObjectCreated: requirement lines without a scenario', () => {
     // "called exactly once for each PUT that answers 2xx (including one answered by a probe rule) and never for any other request".
     it('a PUT answered by a probe rule reports an event; GET and HEAD do not', async () => {
