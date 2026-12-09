@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Probe-driven component testing — core engine",
   "keywords": [
     "testing",

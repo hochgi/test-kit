@@ -833,6 +833,21 @@ const db = await rig.attach(createProbedKyselyAdapter<Database>({
 
 Calling `rig.close()` before an in-flight async attach resolves
 will cause the late registration to fail with `"Harness is closed."`.
+The resolved value is not registered: its `close()` is called first, and
+the returned Promise rejects only after that `close()` settles, so a test
+that awaits the rejection sees the resource closed.
+
+On a closed rig (or a closing one: `rig.close()` has been called and has
+not resolved yet), `attach` throws `"Harness is closed."` synchronously,
+for an adapter and a Promise alike, and closes what it refuses first: an
+adapter's `close()` is called, not awaited, before the throw, and a
+Promise's value is closed when it resolves. Closing is best-effort and
+happens at most once per rig. What has no `close()`, is already attached
+(`rig.close()` closes it), or was already refused by this rig is not closed
+by `attach`; a `close()` that throws or rejects, and a Promise passed after
+close that rejects, are reported with `console.error` rather than thrown or
+left unhandled. The refusal is a plain `Error` with the message
+`"Harness is closed."`.
 
 Tests should normally interact with probes only.
 
