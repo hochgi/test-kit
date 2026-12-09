@@ -180,9 +180,9 @@ A HEAD error SHALL have the status and no body.
 
 | # | Check | On failure |
 | --- | --- | --- |
-| 1 | The request has an `Authorization` header | 501 `NotImplemented` (header SigV4 auth is not served) |
+| 1 | The request has no `Authorization` header | 501 `NotImplemented` (header SigV4 auth is not served) |
 | 2 | The query has `X-Amz-Algorithm` or `X-Amz-Signature` (else anonymous) | 403 `AccessDenied` |
-| 3 | `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; `X-Amz-Credential` has five `/` parts; `X-Amz-Date` is `YYYYMMDDTHHMMSSZ`; `X-Amz-Expires` is an integer; `X-Amz-SignedHeaders` and `X-Amz-Signature` are present | 400 `AuthorizationQueryParametersError` |
+| 3 | `X-Amz-Algorithm` is `AWS4-HMAC-SHA256`; `X-Amz-Credential` has five `/` parts, its service part is `s3` and its date part equals the date of `X-Amz-Date`; `X-Amz-Date` is `YYYYMMDDTHHMMSSZ` and a real UTC instant; `X-Amz-Expires` is an integer; `X-Amz-SignedHeaders` and `X-Amz-Signature` are present; none of the seven SigV4 parameters appears more than once | 400 `AuthorizationQueryParametersError` |
 | 4 | `credentials(accessKeyId)` returns a secret | 403 `InvalidAccessKeyId` |
 | 5 | The SigV4 query signature, re-derived from the method, the raw path, the canonical query without `X-Amz-Signature`, the request headers named in `X-Amz-SignedHeaders`, and `UNSIGNED-PAYLOAD`, equals `X-Amz-Signature` | 403 `SignatureDoesNotMatch` |
 | 6 | Every request header whose name starts with `x-amz-` is listed in `X-Amz-SignedHeaders` | 403 `AccessDenied` (`There were headers present in the request which were not signed`) |
@@ -190,11 +190,25 @@ A HEAD error SHALL have the status and no body.
 | 8 | The method is `GET`, `HEAD` or `PUT` | 405 `MethodNotAllowed` |
 | 9 | The path has a non-empty key after the bucket | 501 `NotImplemented` (bucket-level operations are not served) |
 | 10 | The bucket is `s3.bucket` | 404 `NoSuchBucket` |
-| 11 | PUT: the body has as many bytes as `Content-Length` | 400 `IncompleteBody` |
-| 12 | PUT: every `x-amz-checksum-crc64nvme` / `-crc32` / `-crc32c` / `-sha256` / `-sha1` value supplied, as a header **or** a query parameter, equals that checksum of the body (base64). All supplied must match; none takes precedence | 400 `BadDigest` |
+| 11 | PUT: the request has no `Transfer-Encoding` header (no chunked upload) | 501 `NotImplemented` (`A header you provided implies functionality that is not implemented`) |
+| 12 | PUT: the request has a `Content-Length` header | 411 `MissingContentLength` |
+| 13 | PUT: the body has as many bytes as `Content-Length` | 400 `IncompleteBody` |
+| 14 | PUT: a `Content-MD5` header, if present, is the base64 of 16 bytes | 400 `InvalidDigest` |
+| 15 | PUT: `Content-MD5` (if present) and every `x-amz-checksum-crc64nvme` / `-crc32` / `-crc32c` / `-sha256` / `-sha1` value supplied, as a header **or** a query parameter, equals that digest of the body (base64). All supplied must match; none takes precedence | 400 `BadDigest` |
 
-`x-amz-sdk-checksum-algorithm` SHALL be ignored. A request refused by checks
-1–12 SHALL NOT reach `s3.adapter.send` and SHALL NOT be recorded on `s3.probe`.
+`x-amz-sdk-checksum-algorithm` and `x-amz-checksum-mode` SHALL be ignored. A
+request refused by checks 1–15 SHALL NOT reach `s3.adapter.send` and SHALL NOT
+be recorded on `s3.probe`.
+
+A request Node's HTTP parser cannot read (other than the short body of check
+13) SHALL be answered as Node answers by default — `431` for oversized
+headers, `400` otherwise — with `Connection: close`, and its socket closed.
+
+An unexpected failure inside the endpoint that is not a settlement (for
+example a throwing `credentials` callback, or a header value Node cannot
+write) SHALL answer `500` `InternalError` with the failure's message when the
+response can still be written, and otherwise destroy the socket. No request
+SHALL leave an unhandled rejection or a response that never ends.
 
 #### Scenario: header auth is not served
 - **WHEN** a request carries `Authorization: AWS4-HMAC-SHA256 ...`
@@ -296,6 +310,71 @@ A HEAD error SHALL have the status and no body.
 - **WHEN** a request is refused with `403 SignatureDoesNotMatch`
 - **THEN** `s3.probe.calls` is empty
 
+#### Scenario: a credential scope for another service
+- **WHEN** a minted URL's `X-Amz-Credential` has its `/s3/` part replaced by `/sts/`
+- **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
+
+#### Scenario: a credential date that is not the X-Amz-Date day
+- **WHEN** a minted URL's `X-Amz-Credential` date part is changed to the next day
+- **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
+
+#### Scenario: an impossible X-Amz-Date
+- **WHEN** a minted URL's `X-Amz-Date` is replaced by `20261301T000000Z` (and, separately, `20261209T235960Z`)
+- **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
+
+#### Scenario: a repeated SigV4 parameter
+- **WHEN** `&X-Amz-Signature=junk` is appended to a minted URL
+- **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
+
+#### Scenario: expiry is checked before the method and the bucket
+- **GIVEN** a manual clock, and URLs signed at its time with `expiresIn: 60` for
+  `DeleteObjectCommand` on `s3.bucket` and for `GetObjectCommand` on bucket `other`
+- **WHEN** the clock advances `seconds(61)` and each URL is used with its method
+- **THEN** both answer `403` with `<Code>AccessDenied</Code>` (not `405` / `404`)
+
+#### Scenario: a chunked PUT
+- **WHEN** a valid PUT URL is used with `fetch(url, { method: 'PUT', body: <a ReadableStream>, duplex: 'half' })`
+  (sent with `Transfer-Encoding: chunked`, no `Content-Length`)
+- **THEN** it answers `501` with `<Code>NotImplemented</Code>`
+- **AND** an in-process `GetObject` of that key rejects with `NoSuchKey`
+
+#### Scenario: a PUT without Content-Length
+- **WHEN** a raw `node:net` client sends a valid PUT request line and headers with neither
+  `Content-Length` nor `Transfer-Encoding`
+- **THEN** it reads a `411` response whose body has `<Code>MissingContentLength</Code>`
+
+#### Scenario: Content-MD5
+- **GIVEN** a PUT URL signed for `ContentMD5: <base64 MD5 of B>`
+- **WHEN** it is used with that header and bytes `B`
+- **THEN** it answers `200`
+- **AND** with that header and other bytes of the same length it answers `400` with `<Code>BadDigest</Code>`
+- **AND** a valid PUT URL that did not sign `content-md5`, used with `Content-MD5: abc`, answers `400` with `<Code>InvalidDigest</Code>`
+
+#### Scenario: a header checksum and a query checksum must both match
+- **GIVEN** a PUT URL whose query carries `x-amz-checksum-sha256` of bytes `B` and whose signed
+  headers include `x-amz-checksum-crc32` (via `unhoistableHeaders`)
+- **WHEN** it is used with bytes `B` and the CRC32 of `B` in the header
+- **THEN** it answers `200`
+- **AND** with bytes `B` and a header CRC32 of other bytes (a URL signed for that value) it answers `400` with `<Code>BadDigest</Code>`
+
+#### Scenario: refusals after the headers are not recorded either
+- **WHEN** a PUT is refused with `400 BadDigest`, a chunked PUT with `501`, and a short body with `400 IncompleteBody`
+- **THEN** `s3.probe.calls` is empty
+
+#### Scenario: an oversized header
+- **WHEN** a raw `node:net` client sends a request with a 20 000-byte header value
+- **THEN** it reads a response whose status line is `HTTP/1.1 431`
+
+#### Scenario: a throwing credentials callback
+- **GIVEN** `credentials` throws `new Error('vault down')`
+- **WHEN** a minted URL is fetched
+- **THEN** it answers `500` with `<Code>InternalError</Code>` and `<Message>vault down</Message>`
+
+#### Scenario: a header value Node cannot write
+- **WHEN** a GET URL signed for `ResponseContentDisposition: 'attachment; filename="日本.pdf"'` is fetched for a stored object
+- **THEN** it answers `500` with `<Code>InternalError</Code>` (nothing was sent before the header failed)
+- **AND** no unhandled rejection is reported during the test
+
 ### Requirement: Expiry follows the injected clock
 A URL SHALL be accepted while `clock.now()` ≤ `X-Amz-Date + X-Amz-Expires`
 seconds and refused with `403 AccessDenied` (message `Request has expired`)
@@ -323,7 +402,7 @@ after. `clock` defaults to `harness.clock`. A URL whose `X-Amz-Date` is after
 - **THEN** it answers `200`, then `403`
 
 ### Requirement: HTTP requests go through the probed adapter
-Each request that passes checks 1–12 SHALL become exactly one
+Each request that passes checks 1–15 SHALL become exactly one
 `s3.adapter.send(command)`:
 
 | Method | Command | Input |
@@ -340,9 +419,10 @@ callers. The response SHALL follow the call's settlement:
   `transformToByteArray()` or `transformToString()`, a Node `Readable`, a
   web `ReadableStream`, or `undefined` (empty). PUT's `ETag` header is the
   result's `ETag`, or the quoted MD5 of the body when the result has none.
-- **Rejected** — status from the error's `$metadata.httpStatusCode` (500 when
-  absent), `<Code>` from its `name` (`InternalError` when the name is absent
-  or `Error`), `<Message>` from its `message`. Status `304` SHALL have no body.
+- **Rejected** — status from the error's `$metadata.httpStatusCode` when it
+  is an integer from 300 to 599, else 500; `<Code>` from its `name`
+  (`InternalError` when the name is absent, empty or `Error`); `<Message>`
+  from its `message`. Status `304` SHALL have no body.
 - **Pending** (parked, or captured and not yet settled) — the HTTP response
   SHALL wait for the settlement.
 
@@ -362,6 +442,17 @@ callers. The response SHALL follow the call's settlement:
 - **GIVEN** `s3.probe.command(GetObjectCommand).once().reject(new Error('boom'))`
 - **WHEN** a valid GET is made
 - **THEN** it answers `500` with `<Code>InternalError</Code>` and `<Message>boom</Message>`
+
+#### Scenario: a rejection with no name is an internal error
+- **GIVEN** `s3.probe.command(GetObjectCommand).once().reject({ message: 'nameless' })`
+- **WHEN** a valid GET is made
+- **THEN** it answers `500` with `<Code>InternalError</Code>` and `<Message>nameless</Message>`
+
+#### Scenario: an out-of-range status falls back to 500
+- **GIVEN** `once().reject(new S3ServiceException({ name: 'Odd', $fault: 'server', $metadata: { httpStatusCode: 0 }, message: 'x' }))`,
+  and in separate cases `httpStatusCode` `1000`, `101` and `NaN`
+- **WHEN** a valid GET is made
+- **THEN** it answers `500` with `<Code>Odd</Code>`, and no unhandled rejection is reported
 
 #### Scenario: an answered GET serves the answer
 - **GIVEN** `s3.probe.command(GetObjectCommand).once().answer({ Body: 'stubbed', ContentType: 'text/plain' })`
@@ -398,7 +489,11 @@ callers. The response SHALL follow the call's settlement:
 answers `2xx` (including one answered by a probe rule) and never for any other
 request. It SHALL be called before the HTTP response is sent; its returned
 promise SHALL NOT be awaited. A throw or rejection SHALL be reported through
-`console.error` and SHALL NOT change the response. The event SHALL be:
+`console.error` and SHALL NOT change the response. `s3.object.key` SHALL be
+the key with each `/`-separated segment serialized as
+`application/x-www-form-urlencoded` (as `URLSearchParams` does: space → `+`,
+ASCII alphanumerics and `*-._` kept, every other byte of the UTF-8 encoding
+percent-encoded), joined with `/`. The event SHALL be:
 
 ```ts
 interface S3ObjectCreatedEvent {
@@ -411,7 +506,7 @@ interface S3ObjectCreatedEvent {
         readonly s3SchemaVersion: '1.0';
         readonly bucket: { readonly name: string; readonly arn: string }; // arn:aws:s3:::<name>
         readonly object: {
-            readonly key: string;   // URL-encoded as S3 does: per segment, '/' kept, space as '+'
+            readonly key: string;   // each '/'-separated segment form-urlencoded ('/' kept, see below)
             readonly size: number;  // body bytes
             readonly eTag: string;  // the response ETag without quotes
         };
@@ -426,6 +521,10 @@ interface S3ObjectCreatedEvent {
   `eventTime` equal to the clock's ISO time, `awsRegion: 'eu-west-1'`,
   `s3.bucket.name` the bucket, `s3.bucket.arn` `arn:aws:s3:::<bucket>`,
   `s3.object.key: 'a+b/%C3%BC%2Bx.pdf'`, `size: 3` and `eTag` the unquoted MD5
+
+#### Scenario: event keys are form-urlencoded per segment
+- **WHEN** valid PUTs are made to `photos/photo (1).jpg` and `a!'()*~b.txt`
+- **THEN** the events' `s3.object.key` are `photos/photo+%281%29.jpg` and `a%21%27%28%29*%7Eb.txt`
 
 #### Scenario: no event for a refused PUT
 - **WHEN** a PUT answers `403`, and a create-only PUT answers `412`
@@ -450,7 +549,17 @@ SHALL state:
   empty body's CRC32) in presigned PUT URLs, which real S3 and `serveS3` refuse
   for a non-empty body; sign with `requestChecksumCalculation: 'WHEN_REQUIRED'`
   or supply the real checksum;
-- the checks table, the opt-in note, and the out-of-scope list below.
+- the checks table, the opt-in note, and the out-of-scope list below,
+  including what is accepted without being validated (the credential-scope
+  region, `X-Amz-Security-Token` beyond the signature over it);
+- that the `x-amz-checksum-crc32=AAAAAA==` default comes from SDK versions
+  whose `requestChecksumCalculation` defaults to `WHEN_SUPPORTED`, not from
+  every version in the peer range.
+
+The README SHALL NOT claim the endpoint refuses everything S3 refuses; it
+refuses the checks listed. Its examples SHALL compare downloaded bytes as
+`new Uint8Array(await res.arrayBuffer())` against the uploaded `Uint8Array`
+(not `bytes.buffer`, which is wrong for a pooled `Buffer`).
 
 `docs/api-surface.md` (S3 section) SHALL document `serveS3`, `ServeS3Options`,
 `S3Endpoint`, `S3ObjectCreatedEvent`. `docs/architecture.md` SHALL list the
@@ -579,7 +688,7 @@ sequenceDiagram
     C->>E: GET / HEAD / PUT /bucket/key?X-Amz-...
     E->>E: checks 1-6: auth params#59; access key#59; signature#59; unsigned x-amz headers
     E->>K: now()
-    E->>E: checks 7-12: expiry#59; method#59; path#59; bucket#59; body length#59; checksums
+    E->>E: checks 7-15: expiry#59; method#59; path#59; bucket#59; chunked / no length#59; body length#59; digests
     alt a check fails
         E-->>C: S3 XML error (not recorded on the probe)
     else all pass
@@ -612,7 +721,7 @@ sequenceDiagram
 | Unsigned `x-amz-*` headers | Refused, 403 `AccessDenied` | Issue intent ("refuses what S3 refuses"); real S3 behaviour (`There were headers present in the request which were not signed`). Added during spec; flagged in handoff |
 | Header auth, anonymous, bucket-level paths, other methods | 501 / 403 / 501 / 405 | Issue out-of-scope list; codes are S3's for unimplemented, anonymous and unsupported-method requests |
 | Bucket other than `s3.bucket` | 404 `NoSuchBucket` | Agreed default |
-| Check order | auth params → key → signature → unsigned headers → expiry → method → path → bucket → body → checksums | Issue table order; a tampered `X-Amz-Expires` is a signature failure, not an expiry |
+| Check order | auth params → key → signature → unsigned headers → expiry → method → path → bucket → transfer-encoding → content-length → body length → Content-MD5 form → digests | Issue table order; a tampered `X-Amz-Expires` is a signature failure, not an expiry |
 | Refused requests | Not recorded on the probe | The probe models S3 operations; refused requests never become one (issue: "requests go through `s3.adapter.send`") |
 | Error mapping from settlements | `$metadata.httpStatusCode` / `name` / `message`; 500 `InternalError` default; 304 no body | Agreed default; backing errors already carry these (`in-memory-backing.ts`) |
 | Conditional headers | `If-Match` / `If-None-Match` passed through on PUT, GET, HEAD | Source: the backing already honours them on all three |
@@ -625,6 +734,13 @@ sequenceDiagram
 | Vitest fake timers | Feasible with default `vi.useFakeTimers()` | Checked before writing: an `http` server + `fetch` + `getSignedUrl` work under it in this repo's Vitest 3.2 |
 | `IncompleteBody` | Answered from the server's `clientError` path | Checked before writing: Node 24 can still write a 400 after a mid-body half-close |
 | Core CHANGELOG | none created | `packages/core` has no CHANGELOG today; GH-19 precedent left missing history out of scope |
+| Chunked PUT / no `Content-Length` (checks 11–12) | 501 `NotImplemented` / 411 `MissingContentLength` | Phase 4 finding; issue intent ("refuses what S3 refuses"); S3's codes for a `Transfer-Encoding` upload and a missing length. Node's streaming `fetch` upload is the SUT bug this catches |
+| `Content-MD5` (checks 14–15) | Checked with the `x-amz-checksum-*` values; malformed → 400 `InvalidDigest` | Phase 4 finding; issue intent; S3's codes. Same code path as check 15 |
+| Credential scope service / date, real `X-Amz-Date`, repeated SigV4 params (check 3) | 400 `AuthorizationQueryParametersError` | Phase 4 finding (an impossible date never expired; a repeated `X-Amz-Signature` was accepted); issue intent |
+| Status from a rejection outside 300–599 | 500, name kept | Phase 4 finding: `writeHead` threw, leaving an unhandled rejection and a hung request. Robustness; no S3 analogue |
+| Internal failures, unparsable requests | 500 `InternalError`; Node's default 400 / 431 for parse errors | Phase 4 findings (`<Code>TypeError</Code>`; socket hang-up on oversized headers) |
+| Event key encoding | Form-urlencoding per segment, `/` kept | Phase 4 finding; AWS event docs say the key is URL-encoded as `application/x-www-form-urlencoded` (`red flower.jpg` → `red+flower.jpg`). `/` kept matches the event examples AWS publishes. Both decode the same with `unquote_plus` / `decodeURIComponent` after `+`→space |
+| Check-table row 1 wording | States the passing condition ("no `Authorization` header") like the other rows | Phase 4 finding (A3) |
 
 Doc/code discrepancies noted: the issue's example `rig.clock.advance({ seconds: 301 })`
 does not type-check (`Duration` is branded); the README uses `seconds(301)`. The
@@ -645,6 +761,9 @@ before this change they were repeatable, which the SDK's are not.
 | `transformToString` / `transformToByteArray` after the `Readable` was piped | Not refused (the SDK's behaviour there is to hang) |
 | Binding a non-loopback interface | Only `127.0.0.1` |
 | Core CHANGELOG | Core's 2.1.0 is described in the PR and the s3 CHANGELOG only |
+| Validating the credential-scope region (an optional `region` option) | Any region is accepted; a SUT signing for the wrong region passes |
+| Validating `X-Amz-Security-Token` | Any token value is accepted (it is still covered by the signature) |
+| Core closing a resource whose `attach(promise)` resolves after `rig.close()` | A `serveS3` passed to a closed (or closing) rig keeps listening; existing core behaviour, now with an OS handle |
 
 ## Acceptance mapping
 
