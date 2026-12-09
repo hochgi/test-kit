@@ -62,7 +62,8 @@ interface S3Endpoint extends ProbedResource {
 }
 ```
 
-The promise SHALL resolve once the server listens on `127.0.0.1` at `port`.
+The promise SHALL resolve once the server listens on `127.0.0.1` at `port`,
+and SHALL reject with the listen error (e.g. `EADDRINUSE`) when it cannot.
 `serveS3` SHALL NOT call `rig.attach` itself (registration is the caller's,
 as for every factory).
 
@@ -76,6 +77,11 @@ as for every factory).
 #### Scenario: url is a loopback http origin
 - **WHEN** `serveS3` resolves with no `port`
 - **THEN** `endpoint.url` matches `^http://127\.0\.0\.1:\d+$` and the port is not `0`
+
+#### Scenario: a port in use rejects
+- **GIVEN** a throwaway listener holding a port
+- **WHEN** `serveS3({ ..., port })` is called with that port
+- **THEN** it rejects with an error whose `code` is `EADDRINUSE`, and no listener is left behind
 
 #### Scenario: an explicit port is used
 - **GIVEN** a port known to be free (taken from a throwaway listener, then released)
@@ -200,8 +206,8 @@ A HEAD error SHALL have the status and no body.
 request refused by checks 1–15 SHALL NOT reach `s3.adapter.send` and SHALL NOT
 be recorded on `s3.probe`.
 
-A request Node's HTTP parser cannot read (other than the short body of check
-13) SHALL be answered as Node answers by default — `431` for oversized
+A request Node's HTTP parser cannot read (other than the short body of a PUT,
+check 13 — a GET with a cut-short or malformed body is not check 13) SHALL be answered as Node answers by default — `431` for oversized
 headers, `400` otherwise — with `Connection: close`, and its socket closed.
 
 An unexpected failure inside the endpoint that is not a settlement (for
@@ -319,7 +325,8 @@ SHALL leave an unhandled rejection or a response that never ends.
 - **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
 
 #### Scenario: an impossible X-Amz-Date
-- **WHEN** a minted URL's `X-Amz-Date` is replaced by `20261301T000000Z` (and, separately, `20261209T235960Z`),
+- **WHEN** a minted URL's `X-Amz-Date` is replaced by `20261301T000000Z`, and separately by `20261209T235960Z`
+  and the roll-over dates `20260230T000000Z` / `20261209T240000Z`,
   with the `X-Amz-Credential` date part moved to the replaced value's day so only the real-instant rule can refuse it
 - **THEN** it answers `400` with `<Code>AuthorizationQueryParametersError</Code>`
 
@@ -361,6 +368,12 @@ SHALL leave an unhandled rejection or a response that never ends.
 #### Scenario: refusals after the headers are not recorded either
 - **WHEN** a PUT is refused with `400 BadDigest`, a chunked PUT with `501`, and a short body with `400 IncompleteBody`
 - **THEN** `s3.probe.calls` is empty
+
+#### Scenario: a malformed request that is not a short PUT body
+- **WHEN** a raw client sends (a) a GET with `Transfer-Encoding: chunked` and chunk size `ZZ`,
+  (b) a GET with `Content-Length: 10`, 4 bytes, then a half-close, and (c) on a keep-alive
+  socket, a valid GET, then after its `200` the bytes `GARBAGE\r\n\r\n`
+- **THEN** each malformed request reads `HTTP/1.1 400` with `Connection: close` and a body without `IncompleteBody`
 
 #### Scenario: an oversized header
 - **WHEN** a raw `node:net` client sends a request with a 20 000-byte header value
@@ -418,7 +431,9 @@ callers. The response SHALL follow the call's settlement:
 - **Resolved** — as above. For GET / HEAD the body bytes come from the result's
   `Body`: a `Uint8Array`, a `string` (UTF-8), an object with
   `transformToByteArray()` or `transformToString()`, a Node `Readable`, a
-  web `ReadableStream`, or `undefined` (empty). PUT's `ETag` header is the
+  web `ReadableStream`, or `undefined` (empty); any other form (e.g. an
+  object-mode `Readable` of numbers) SHALL answer `500` `InternalError`. Error
+  `<Message>` and `<Code>` text SHALL be XML-escaped. PUT's `ETag` header is the
   result's `ETag`, or the quoted MD5 of the body when the result has none.
 - **Rejected** — status from the error's `$metadata.httpStatusCode` when it
   is an integer from 300 to 599, else 500; `<Code>` from its `name`
@@ -438,6 +453,21 @@ callers. The response SHALL follow the call's settlement:
 - **WHEN** a valid PUT is made, then the same PUT again
 - **THEN** the first answers `503` with `<Code>SlowDown</Code>` and `<Message>Reduce your request rate.</Message>`
 - **AND** the second answers `200`
+
+#### Scenario: an unservable Body
+- **GIVEN** `once().answer({ Body: Readable.from([1, 2, 3]) })` on `GetObjectCommand`
+- **WHEN** a valid GET is made
+- **THEN** it answers `500` with `<Code>InternalError</Code>` and a `<Message>` naming the unservable type (`number`)
+
+#### Scenario: error text is XML-escaped
+- **GIVEN** `once().reject(new Error('a < b & "c" \'d\' > e'))`
+- **WHEN** a valid GET is made
+- **THEN** the body has `<Message>a &lt; b &amp; &quot;c&quot; &apos;d&apos; &gt; e</Message>`
+
+#### Scenario: an answered HEAD with no ContentLength
+- **GIVEN** `s3.probe.command(HeadObjectCommand).once().answer({})`
+- **WHEN** a valid HEAD is made
+- **THEN** it answers `200` with `Content-Length: 0`
 
 #### Scenario: a plain Error is an internal error
 - **GIVEN** `s3.probe.command(GetObjectCommand).once().reject(new Error('boom'))`
@@ -589,7 +619,9 @@ The `Body` of a `GetObject` result from the in-memory backing SHALL be a Node
 "transformed" flag, as the SDK's `sdkStreamMixin` (Node) has:
 
 - `transformToByteArray(): Promise<Uint8Array>`;
-- `transformToString(encoding?: string): Promise<string>` (default UTF-8);
+- `transformToString(encoding?: string): Promise<string>` (default UTF-8; an
+  encoding `Buffer` knows decodes with `Buffer`, any other label with
+  `TextDecoder`, as the SDK does);
 - `transformToWebStream(): ReadableStream<Uint8Array>` over the stored bytes.
 
 After any one of them is called, every later call to any of the three SHALL
@@ -613,6 +645,10 @@ a fix (it matches real S3 + SDK), shipped in a minor with a CHANGELOG entry.
 #### Scenario: web stream after the Readable started flowing
 - **WHEN** `Body.resume()` (or `pipe`) is called and then `Body.transformToWebStream()`
 - **THEN** it throws `The stream has been consumed by other callbacks.`
+
+#### Scenario: Buffer and TextDecoder encodings
+- **WHEN** one `Body.transformToString('base64')` and another `Body.transformToString('windows-1252')` are read for an object storing `stored`
+- **THEN** they return `c3RvcmVk` and `stored`
 
 #### Scenario: each GetObject has its own Body
 - **WHEN** a key is fetched twice and each `Body.transformToString()` is called once
