@@ -1,5 +1,49 @@
 # @hochgi/test-kit-s3
 
+## 2.2.0
+
+### Added
+
+- `serveS3(options)`: an opt-in loopback S3 endpoint (`http://127.0.0.1:<port>`)
+  that serves presigned URLs minted by the real `getSignedUrl` for
+  `PutObject`, `GetObject` and `HeadObject`. Each request is checked as S3
+  checks it (SigV4 query signature, access key, unsigned `x-amz-*` headers,
+  expiry against the rig's clock or a `clock` option, method, path, bucket,
+  body length, `x-amz-checksum-*`) and, when admitted, becomes one
+  `s3.adapter.send(command)`, so rules, `expect.*` and `calls` on `s3.probe`
+  apply to HTTP callers. Attach it with `await rig.attach(serveS3({ ... }))`.
+- The types `ServeS3Options`, `S3Endpoint` (a `ProbedResource` with `url`)
+  and `S3ObjectCreatedEvent` (the `ObjectCreated:Put` record passed to the
+  optional `onObjectCreated` callback after each successful PUT).
+- `Body.transformToWebStream()` on `GetObject` bodies from the in-memory
+  backing: a `ReadableStream<Uint8Array>` over the stored bytes.
+
+### Changed
+
+- A `GetObject` `Body` from the in-memory backing can be read once, as with
+  the SDK. `transformToByteArray`, `transformToString` and
+  `transformToWebStream` share one "transformed" flag: after any one of
+  them, every later call to any of the three throws (the async ones reject)
+  `The stream has already been transformed.`. `transformToWebStream()`
+  throws `The stream has been consumed by other callbacks.` once the
+  `Readable` is flowing (piped, resumed, or given a `data` listener). Each
+  `GetObject` still returns a fresh `Body`. Before, the two helpers could be
+  called any number of times, which the SDK's cannot; code that read one
+  `Body` twice already failed against real S3.
+- Peer `@hochgi/test-kit` floor `^2.0.0` → `^2.1.0`: the documented
+  `rig.attach(serveS3(...))` needs core 2.1's `attach`, which also accepts a
+  lifecycle-only `ProbedResource`.
+
+### Migration
+
+- Read a `Body` once and keep the bytes, or send another `GetObject`.
+
+### Unchanged
+
+- Nothing listens unless a test calls `serveS3`. Importing the package and
+  creating or using either adapter in-process start no server. No new
+  runtime dependency or peer.
+
 ## 2.1.0
 
 ### Added

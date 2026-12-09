@@ -179,7 +179,9 @@ export function createRig(options?: CreateRigOptions): Rig {
             return expectImpl;
         },
 
-        attach: (<T extends ProbedAdapter<unknown, unknown>>(adapter: T | Promise<T>): T | Promise<T> => {
+        attach: (<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(
+            adapter: T | Promise<T>,
+        ): T | Promise<T> => {
             if (closed) {
                 throw errors.harnessClosed();
             }

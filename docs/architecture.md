@@ -36,7 +36,7 @@ contracts (function signatures, file layouts, etc.) are described in
        │
        ├── @hochgi/test-kit-bull                ← createProbedBullQueue
        │
-       ├── @hochgi/test-kit-s3                  ← createProbedS3Adapter + createProbedPresignerAdapter
+       ├── @hochgi/test-kit-s3                  ← createProbedS3Adapter + createProbedPresignerAdapter + serveS3
        │
        ├── @hochgi/test-kit-sqs                 ← createProbedSqsAdapter
        │
@@ -231,7 +231,9 @@ to do it now).
 
 Owns both the S3Client adapter (in-memory backing) and the
 presigner adapter (no backing of its own; opt-in forward to the real
-`getSignedUrl`).
+`getSignedUrl`), and `serveS3`, an opt-in loopback HTTP endpoint that
+serves presigned URLs by turning each admitted request into a command on
+the S3 adapter.
 
 **Module layout:**
 
@@ -240,11 +242,27 @@ presigner adapter (no backing of its own; opt-in forward to the real
 - `s3-client/factory.ts`: `createProbedS3Adapter(...)`.
 - `s3-client/in-memory-backing.ts`: dispatcher keyed on
   `command.constructor.name`.
+- `s3-client/body-stream.ts`: the read-once `GetObject` `Body` (a Node
+  `Readable` with the SDK's three transform helpers).
 - `presigner/factory.ts`: `createProbedPresignerAdapter(...)`
   (no default rule; forward lazily imports
   `@aws-sdk/s3-request-presigner` and calls `getSignedUrl`).
 - `presigner/parse-presigned-url.ts`: `parsePresignedUrl(...)`, a pure
   reader for presigned URLs in assertions.
+- `server/serve-s3.ts`: `serveS3(...)`, its option and endpoint types, the
+  listener lifecycle, and the per-request pipeline.
+- `server/request-checks.ts`: checks 1–10 (auth parameters, access key,
+  signature, unsigned headers, expiry, method, path, bucket).
+- `server/sigv4-query.ts`: SigV4 query parameters and signature
+  re-derivation (pure).
+- `server/checksums.ts`: check 12; pure CRC32 / CRC32C / CRC64-NVME,
+  SHA-256 / SHA-1 through `node:crypto`.
+- `server/object-requests.ts`: an admitted request as one `PutObject` /
+  `GetObject` / `HeadObject` command, and the HTTP response from its result.
+- `server/response-body.ts`: the bytes of a resolved `GetObject` `Body`.
+- `server/object-created.ts`: `S3ObjectCreatedEvent` and the
+  `onObjectCreated` call.
+- `server/s3-errors.ts`: S3 refusals, error mapping and the XML error body.
 - `index.ts`: re-exports.
 
 Two factories live in one package because they share the `S3Call`
@@ -499,9 +517,19 @@ test-kit/
 │   │   │   ├── types.ts
 │   │   │   ├── s3-client/
 │   │   │   │   ├── factory.ts
-│   │   │   │   └── in-memory-backing.ts
-│   │   │   └── presigner/
-│   │   │       └── factory.ts
+│   │   │   │   ├── in-memory-backing.ts
+│   │   │   │   └── body-stream.ts
+│   │   │   ├── presigner/
+│   │   │   │   └── factory.ts
+│   │   │   └── server/
+│   │   │       ├── serve-s3.ts
+│   │   │       ├── request-checks.ts
+│   │   │       ├── sigv4-query.ts
+│   │   │       ├── checksums.ts
+│   │   │       ├── object-requests.ts
+│   │   │       ├── response-body.ts
+│   │   │       ├── object-created.ts
+│   │   │       └── s3-errors.ts
 │   │   └── test/
 │   │
 │   ├── sqs/

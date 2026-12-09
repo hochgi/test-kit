@@ -13,9 +13,9 @@
  * CreateBucket, DeleteBucket. Unsupported commands throw a clear error
  * via the dispatcher's caller (see `unsupportedForward` in core errors).
  *
- * Body content for GetObject is returned as a Node `Readable` stream
- * (the AWS SDK's wire shape) plus `transformToString`/`transformToByteArray`
- * helpers to mirror the SDK response shape.
+ * Body content for GetObject is a fresh, read-once Node `Readable` with the
+ * SDK's `transformToByteArray` / `transformToString` / `transformToWebStream`
+ * helpers (see `body-stream.ts`).
  *
  * ETag is the MD5 of the stored body (quoted), matching real AWS semantics
  * for non-multipart objects. Get/Head/Put honour IfMatch / IfNoneMatch
@@ -23,8 +23,8 @@
  * is silently capped at 1000.
  */
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
 import { NoSuchKey, S3ServiceException } from '@aws-sdk/client-s3';
+import { makeBodyStream } from './body-stream.js';
 
 export interface S3StoredObject {
     readonly body: Buffer;
@@ -399,22 +399,6 @@ function toBuffer(value: unknown): Buffer {
         throw new Error('In-memory S3 backing does not support stream Body inputs. Buffer the content first.');
     }
     return Buffer.from(String(value));
-}
-
-function makeBodyStream(buf: Buffer): Readable & {
-    transformToString(encoding?: BufferEncoding): Promise<string>;
-    transformToByteArray(): Promise<Uint8Array>;
-} {
-    const stream = Readable.from(buf) as Readable & {
-        transformToString(encoding?: BufferEncoding): Promise<string>;
-        transformToByteArray(): Promise<Uint8Array>;
-    };
-    // Mirror the AWS SDK GetObject Body shape: it's a Readable that also has
-    // helper methods. Tests that use these helpers (very common) work without
-    // having to drain the stream manually.
-    stream.transformToString = async (encoding: BufferEncoding = 'utf-8') => buf.toString(encoding);
-    stream.transformToByteArray = async () => new Uint8Array(buf);
-    return stream;
 }
 
 /**

@@ -812,9 +812,13 @@ management. The rig:
 `attach` has two type signatures backed by a single implementation:
 
 ```typescript
-attach<T extends ProbedAdapter<any, any>>(adapter: T): T;
-attach<T extends ProbedAdapter<any, any>>(adapter: Promise<T>): Promise<T>;
+attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: T): T;
+attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: Promise<T>): Promise<T>;
 ```
+
+A lifecycle-only resource (`ProbedResource`: `reset()` + `close()`, with no
+`adapter` or `probe`, such as the endpoint `serveS3` returns) can be
+attached too; it is reset and closed like an adapter.
 
 When given a Promise, the implementation recurses on the resolved
 value, returning a Promise that resolves to the registered adapter.
