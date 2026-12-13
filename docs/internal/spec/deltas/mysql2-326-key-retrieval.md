@@ -203,11 +203,14 @@ sequenceDiagram
    root `package.json` `devDependencies.mysql2` `^3.26.6`;
    `package-lock.json` resolves `node_modules/mysql2` to 3.26.6.
 7. **Low end of the peer range.** With Docker running,
-   `npm i --no-save mysql2@3.0.0`, then
-   `npm run build && npx vitest run --project mysql` is green (all
-   scenarios, including 3 and 4 with the "not recognised" path), then
-   `npm ci` restores the lockfile. Repeat with 3.25.0. Record both runs in
-   the PR.
+   `npm i --no-save mysql2@3.0.0 -w packages/mysql` (the workspace flag is
+   required: `packages/mysql` has its own `mysql2` devDependency, so a
+   root-level install leaves a nested 3.26.x copy that `dist/` and the tests
+   load first), then
+   `npm run build && npx vitest run --project mysql --reporter=verbose` is
+   green with all 15 mysql tests passed, not skipped (the "not recognised"
+   path runs, and scenario 3 discriminates). Then `npm ci` restores the
+   lockfile. Repeat with 3.25.0. Record both runs in the PR.
 8. **Docs.** `packages/mysql/README.md` and `docs/api-surface.md` carry the
    text of the docs requirement; `npm run format:check` is clean.
 9. **Gate.** `npm run check` with Docker running, so the mysql project

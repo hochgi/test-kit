@@ -1,5 +1,6 @@
-import { createPool, type Pool as Mysql2Pool } from 'mysql2/promise';
-import { MySqlContainer } from '@testcontainers/mysql';
+import * as mysql2 from 'mysql2';
+import { createPool, type Pool as Mysql2Pool, type PoolOptions } from 'mysql2/promise';
+import { MySqlContainer, type StartedMySqlContainer } from '@testcontainers/mysql';
 import { type ProbeRoot } from '@hochgi/test-kit';
 import { createProbedSqlAdapter, type QueryCall, type QueryPendingCall, type SqlDriver } from '@hochgi/test-kit-sql';
 import type {
@@ -15,44 +16,11 @@ interface MysqlQueryCall extends QueryCall {
     readonly protocol: 'execute' | 'query';
 }
 
-// eslint-disable-next-line max-lines-per-function -- existing factory over the published budget; extract on next touch
 export async function createProbedMysqlAdapter(options: CreateProbedMysqlAdapterOptions): Promise<ProbedMysqlAdapter> {
-    // ── Start the container ────────────────────────────────────────────
-    const database = options.database ?? 'testdb';
-    const username = options.username ?? 'testuser';
-    const password = options.password ?? 'testpass';
-    const container = new MySqlContainer(options.image ?? 'mysql:8.0')
-        .withDatabase(database)
-        .withUsername(username)
-        .withUserPassword(password);
-    const started = await container.start();
-
-    const connectionUri = started.getConnectionUri();
-    const containerInfo: MysqlContainerInfo = {
-        host: started.getHost(),
-        port: started.getPort(),
-        database: started.getDatabase(),
-        username: started.getUsername(),
-        password: started.getUserPassword(),
-        connectionUri,
-    };
-
-    // ── Create pools ───────────────────────────────────────────────────
-    // Application pool — queries go through the probe.
-    const appPool = createPool({ uri: connectionUri, multipleStatements: false });
-    // Maintenance pool — bypasses the probe for bootstrap/seed/reset.
-    const maintenancePool = createPool({ uri: connectionUri, multipleStatements: true });
-
-    const maintenance: MaintenancePool = {
-        async execute<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
-            const [result, fields] = await maintenancePool.execute(sql, params as unknown[] as never);
-            return [result as T, fields as unknown[]];
-        },
-        async query<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
-            const [result, fields] = await maintenancePool.query(sql, params as unknown[] as never);
-            return [result as T, fields as unknown[]];
-        },
-    };
+    const started = await startMysqlContainer(options);
+    const containerInfo = describeContainer(started);
+    const { appPool, maintenancePool } = createPools(containerInfo.connectionUri);
+    const maintenance = createMaintenancePool(maintenancePool);
 
     // ── Wire the SqlDriver / probeRoot ─────────────────────────────────
     let probeRoot: ProbeRoot<QueryCall, QueryPendingCall> | null = null;
@@ -75,16 +43,7 @@ export async function createProbedMysqlAdapter(options: CreateProbedMysqlAdapter
     try {
         await options.bootstrap(maintenance);
     } catch (err) {
-        try {
-            await appPool.end();
-        } catch {
-            // ignore
-        }
-        try {
-            await maintenancePool.end();
-        } catch {
-            // ignore
-        }
+        await driver.close();
         // The probe root is registered before bootstrap runs, so a bootstrap
         // failure must dispose it too — otherwise the harness leaks probe state
         // even though adapter construction failed.
@@ -93,22 +52,8 @@ export async function createProbedMysqlAdapter(options: CreateProbedMysqlAdapter
         throw err;
     }
 
-    // ── Build the probed adapter ───────────────────────────────────────
-    const adapter: MysqlAdapter = {
-        async execute<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
-            const call: MysqlQueryCall = { sql, parameters: params ? [...params] : [], protocol: 'execute' };
-            const result = await driver.onApplicationQuery(call);
-            return result as [T, unknown[]];
-        },
-        async query<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
-            const call: MysqlQueryCall = { sql, parameters: params ? [...params] : [], protocol: 'query' };
-            const result = await driver.onApplicationQuery(call);
-            return result as [T, unknown[]];
-        },
-    };
-
     return {
-        adapter,
+        adapter: createMysqlAdapter(driver),
         probe: sqlAdapter.probe,
         container: containerInfo,
 
@@ -124,6 +69,106 @@ export async function createProbedMysqlAdapter(options: CreateProbedMysqlAdapter
             await driver.close();
             probeRoot?.dispose();
             await started.stop();
+        },
+    };
+}
+
+// ── Construction steps ─────────────────────────────────────────────────
+
+async function startMysqlContainer(options: CreateProbedMysqlAdapterOptions): Promise<StartedMySqlContainer> {
+    const container = new MySqlContainer(options.image ?? 'mysql:8.0')
+        .withDatabase(options.database ?? 'testdb')
+        .withUsername(options.username ?? 'testuser')
+        .withUserPassword(options.password ?? 'testpass');
+    return container.start();
+}
+
+function describeContainer(started: StartedMySqlContainer): MysqlContainerInfo {
+    return {
+        host: started.getHost(),
+        port: started.getPort(),
+        database: started.getDatabase(),
+        username: started.getUsername(),
+        password: started.getUserPassword(),
+        connectionUri: started.getConnectionUri(),
+    };
+}
+
+interface MysqlPools {
+    /** Application pool — queries go through the probe. */
+    readonly appPool: Mysql2Pool;
+    /** Maintenance pool — bypasses the probe for bootstrap/seed/reset. */
+    readonly maintenancePool: Mysql2Pool;
+}
+
+/** Both pools take the container URI as is (no TLS); the only option added to it is key retrieval, when recognised. */
+function createPools(uri: string): MysqlPools {
+    const keyRetrieval = publicKeyRetrievalOptions();
+    return {
+        appPool: createPool({ uri, multipleStatements: false, ...keyRetrieval }),
+        maintenancePool: createPool({ uri, multipleStatements: true, ...keyRetrieval }),
+    };
+}
+
+/**
+ * MySQL 8's `caching_sha2_password` needs the server's RSA public key for a
+ * full authentication over a non-TLS connection. mysql2 3.0–3.25 retrieve it
+ * unconditionally; 3.26.0 made retrieval opt-in through
+ * `allowPublicKeyRetrieval`. Older versions do not know that option and log
+ * an "Ignoring invalid configuration option" line per pool when given it, so
+ * it is passed only when the installed mysql2 recognises it.
+ */
+function publicKeyRetrievalOptions(): Pick<PoolOptions, 'allowPublicKeyRetrieval'> {
+    return recognisesPublicKeyRetrieval() ? { allowPublicKeyRetrieval: true } : {};
+}
+
+/**
+ * Whether the installed mysql2 recognises `allowPublicKeyRetrieval`. Its root
+ * export `ConnectionConfig` is a class in every 3.x (the typings declare only
+ * an interface, so it is read as `unknown` and narrowed); 3.26.0+ assign the
+ * option on every instance, earlier versions never do. Constructing it with no
+ * options logs nothing. When the check cannot run, the answer is "recognised":
+ * an extra warning line is recoverable, a refused handshake is not.
+ */
+function recognisesPublicKeyRetrieval(): boolean {
+    const connectionConfig: unknown = Reflect.get(mysql2, 'ConnectionConfig');
+    if (typeof connectionConfig !== 'function') {
+        return true;
+    }
+    try {
+        // [[Construct]] always yields an object, whatever the constructor returns.
+        const defaults: object = Reflect.construct(connectionConfig, [{}]);
+        return 'allowPublicKeyRetrieval' in defaults;
+    } catch {
+        return true;
+    }
+}
+
+function createMaintenancePool(pool: Mysql2Pool): MaintenancePool {
+    return {
+        async execute<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
+            const [result, fields] = await pool.execute(sql, params as unknown[] as never);
+            return [result as T, fields as unknown[]];
+        },
+        async query<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
+            const [result, fields] = await pool.query(sql, params as unknown[] as never);
+            return [result as T, fields as unknown[]];
+        },
+    };
+}
+
+/** The probed adapter: every call is recorded on the probe root, then settled by its rule. */
+function createMysqlAdapter(driver: SqlDriver): MysqlAdapter {
+    return {
+        async execute<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
+            const call: MysqlQueryCall = { sql, parameters: params ? [...params] : [], protocol: 'execute' };
+            const result = await driver.onApplicationQuery(call);
+            return result as [T, unknown[]];
+        },
+        async query<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]> {
+            const call: MysqlQueryCall = { sql, parameters: params ? [...params] : [], protocol: 'query' };
+            const result = await driver.onApplicationQuery(call);
+            return result as [T, unknown[]];
         },
     };
 }
