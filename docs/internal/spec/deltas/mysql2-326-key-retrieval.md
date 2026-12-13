@@ -81,6 +81,22 @@ version the peer range `>=3.0.0` admits, including 3.26.0 and later.
 - **WHEN** an adapter has been constructed
 - **THEN** `container.connectionUri` parses as a `mysql:` URL whose `search` is empty, whose username is `container.username` and whose port is `container.port`
 
+#### Scenario: the option reaches both pools when mysql2 recognises it
+- **WHEN** the adapter is constructed with a mysql2 whose root `ConnectionConfig`, constructed with `{}`, has an own `allowPublicKeyRetrieval` property (3.26.0+), and `createPool` options are recorded
+- **THEN** both recorded `createPool` calls carry `allowPublicKeyRetrieval: true`, one with `multipleStatements: false` and one with `multipleStatements: true`, each with `uri` equal to `container.connectionUri` and no key other than `uri`, `multipleStatements` and `allowPublicKeyRetrieval`
+
+#### Scenario: the option is withheld when mysql2 does not recognise it
+- **WHEN** the adapter is constructed with a mysql2 whose `ConnectionConfig`, constructed with `{}`, has no `allowPublicKeyRetrieval` property (3.0.0–3.25.x)
+- **THEN** neither recorded `createPool` call has an `allowPublicKeyRetrieval` key
+
+#### Scenario: the option is passed when mysql2 exports no ConnectionConfig
+- **WHEN** the adapter is constructed with a mysql2 whose root export has no `ConnectionConfig` function
+- **THEN** both recorded `createPool` calls carry `allowPublicKeyRetrieval: true`
+
+#### Scenario: the option is passed when ConnectionConfig throws
+- **WHEN** the adapter is constructed with a mysql2 whose `ConnectionConfig` constructor throws
+- **THEN** both recorded `createPool` calls carry `allowPublicKeyRetrieval: true`
+
 #### Scenario: both pools connect without TLS
 - **WHEN** an adapter has been constructed, the bootstrap reads `SHOW SESSION STATUS LIKE 'Ssl_cipher'` through `maintenance`, and the SUT sends the same statement through the probed `adapter`
 - **THEN** both return one row `{ Variable_name: 'Ssl_cipher', Value: '' }` (no TLS negotiated)
@@ -160,6 +176,8 @@ sequenceDiagram
 | Item | Consequence of deferring |
 | --- | --- |
 | A CI job that runs the mysql suite against the lowest peer (`mysql2@3.0.0`, e.g. through an npm-alias dev dependency and a second vitest project) | The low end is certified by a manual run recorded in the PR. CI runs only 3.26.x, where the "not recognised" path never executes, so a regression there (or a mutant that always passes the option) is invisible to CI |
+| Hardening the detection against a future mysql2 that keeps `allowPublicKeyRetrieval` but stops assigning it on every `ConnectionConfig` (e.g. also count it as recognised when a readable `mysql2/package.json` says ≥ 3.26) | Every mysql2 published today (3.0.0–3.26.6) is classified correctly. If a later release changes how the field is assigned, the option is withheld and construction rejects with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` — the dev-dependency bump in this repo would show it in CI, but a consumer could hit it first |
+| `markdownSection` fence handling for `~~~` and longer backtick fences (docs-truth helper) | Library docs use only three-backtick fences today; an unbalanced fence of another kind would let a section run past its next heading |
 | An adapter option for TLS, a pinned `serverPublicKey`, or pass-through pool options | Consumers cannot harden or tune the adapter's own pools. Nobody has asked |
 | Folding this delta into `docs/internal/spec/mysql.md` | Done by the orchestrator after merge |
 
@@ -191,7 +209,20 @@ sequenceDiagram
    it discriminates only on mysql2 < 3.26 with an ungated option, so it is a
    regression guard that item 7 exercises. It may share the adapter of item
    3 if the spy wraps that construction.
-5a. **Non-TLS** (scenario 5): on the suite's shared adapter, the bootstrap
+4a. **Detection outcomes** (scenarios 5–8): a Docker-free test (e.g.
+   `packages/mysql/test/unit/`) that mocks `mysql2` (the root export's
+   `ConnectionConfig`: assigning the field / not assigning it / absent /
+   throwing), `mysql2/promise` (`createPool` records its options and
+   returns a pool stub whose `execute` / `query` / `end` resolve), and
+   `@testcontainers/mysql` (a `MySqlContainer` whose `start()` resolves to
+   a started-container stub with the getters `describeContainer` reads and
+   a resolving `stop()`). These are the only scenarios that exercise the
+   "not recognised" and "cannot tell" paths in CI, where mysql2 is 3.26.x.
+   The adapter is imported by package name like every other test; the
+   workspace-linked `dist/` resolves outside `node_modules`, so vitest
+   transforms it and `vi.mock` applies to its imports — confirm this rather
+   than assume it.
+5a. **Non-TLS** (scenario 9): on the suite's shared adapter, the bootstrap
    records the maintenance session's `Ssl_cipher`; an `it` reads the
    application session's. Both `Value: ''`. This is what rules out the TLS
    alternative, which also passes scenarios 1–4 on `mysql:8.0`.
