@@ -294,7 +294,7 @@ root `package.json`, per-package `package.json` files, and root
 `tsconfig.json`: Vite library mode emitting `./dist/index.js` (not
 `.mjs`); nested `exports` with `import`/`require` and `.d.cts`; root
 `build` is `npm run build --workspaces --if-present` (no preceding
-`tsc --build`); tooling majors vite 6 / vitest 3 / eslint 8; per-package
+`tsc --build`); tooling majors vite 6 / vitest 5 / eslint 8; per-package
 scripts include `pretest` (except pglite-driver) rather than `test:watch`;
 tsconfig references include all fourteen packages plus
 `examples/grpc-client` and `examples/pg-drizzle-rls`; packages *do* declare their own `devDependencies`
@@ -486,7 +486,7 @@ sequenceDiagram
 10. `APPENDIX.md` names `kysely-pglite-dialect` for pg-kysely.
 11. README, architecture package graph, and api-surface Package Names each list all fourteen published packages.
 12. architecture Repository Layout names only files that exist and includes bull, kafka, mysql, sqs, `tech-design.md`, and the real core/mock/sql/redis/s3/pglite-driver filenames.
-13. tech-design Build & Distribution matches live manifests (`dist/index.js`, workspace build, vite 6 / vitest 3 / eslint 8, no false pglite-driver `test/` or installed `tsd`).
+13. tech-design Build & Distribution matches live manifests (`dist/index.js`, workspace build, vite 6 / vitest 5 / eslint 8, no false pglite-driver `test/` or installed `tsd`).
 14. Shipped decisions are not listed as open; QueryProbe is in `@hochgi/test-kit-sql` without a hedge.
 15. The named consumer-facing exports appear in `docs/api-surface.md`.
 16. `QueryProbe` / `CacheProbe` / `S3Probe` extend `ForwardableProbe`; listed call shapes are `interface`; unsupported-forward says `command`; `atLeast` and `cannotForwardNoBacking` are in the error list.
