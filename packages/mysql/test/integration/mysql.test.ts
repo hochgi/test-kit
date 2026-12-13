@@ -15,6 +15,13 @@
  *  3. reset() truncates user tables and re-runs bootstrap.
  *  4. seed() inserts rows via the maintenance pool (bypassing the probe).
  *  5. The probe sees every application query with sql + parameters.
+ *
+ * Delta mysql2-326-key-retrieval (authenticate on mysql2 3.26+): scenarios
+ * "construction succeeds against a cold authentication cache" and
+ * "connectionUri carries no added options" run on this suite's adapter, plus
+ * the requirement's "the connection SHALL stay non-TLS" clause. The emptied-
+ * cache and no-warning scenarios need an adapter of their own and live in
+ * key-retrieval.test.ts.
  */
 import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -33,10 +40,21 @@ function dockerAvailable(): boolean {
 
 const hasDocker = dockerAvailable();
 
+/** One row of `SHOW SESSION STATUS`. */
+interface SessionStatusRow {
+    readonly Variable_name: string;
+    readonly Value: string;
+}
+
+/** `Ssl_cipher` is the empty string on a session that did not negotiate TLS. */
+const SSL_CIPHER_STATUS = "SHOW SESSION STATUS LIKE 'Ssl_cipher'";
+
 // eslint-disable-next-line max-lines-per-function -- existing test suite over the published budget; extract on next touch
 describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
     let rig: Rig;
     let mysql: ProbedMysqlAdapter;
+    // The maintenance pool's session status, read by every bootstrap run.
+    let maintenanceSslCipher: ReadonlyArray<SessionStatusRow> | undefined;
 
     // Start ONE container for the whole suite.
     beforeAll(async () => {
@@ -52,6 +70,7 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
                             email VARCHAR(255) NOT NULL
                         )`,
                     );
+                    [maintenanceSslCipher] = await maintenance.query<SessionStatusRow[]>(SSL_CIPHER_STATUS);
                 },
             }),
         );
@@ -64,6 +83,34 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
     // Clear probe state + truncate/re-bootstrap between tests.
     afterEach(async () => {
         await rig.reset();
+    });
+
+    // The container is fresh, so the bootstrap's first maintenance connection
+    // needs a full caching_sha2_password authentication (no cached hash yet).
+    it('construction succeeds against a cold authentication cache', async () => {
+        const [tables] = await mysql.adapter.query<Array<Record<string, unknown>>>("SHOW TABLES LIKE 'users'");
+        expect(tables).toHaveLength(1);
+
+        const [rows] = await mysql.adapter.query<{ u: string }[]>('SELECT CURRENT_USER() AS u');
+        expect(rows).toEqual([{ u: 'testuser@%' }]);
+    });
+
+    it('connectionUri carries no added options', () => {
+        const uri = new URL(mysql.container.connectionUri);
+
+        expect(uri.protocol).toBe('mysql:');
+        expect(uri.search).toBe('');
+        expect(uri.username).toBe(mysql.container.username);
+        expect(Number(uri.port)).toBe(mysql.container.port);
+    });
+
+    // Requirement clause "The connection SHALL stay non-TLS": TLS would also
+    // authenticate on mysql:8.0, so the scenarios above cannot tell it apart.
+    it('both pools connect without TLS', async () => {
+        const [application] = await mysql.adapter.query<SessionStatusRow[]>(SSL_CIPHER_STATUS);
+
+        expect(application).toEqual([{ Variable_name: 'Ssl_cipher', Value: '' }]);
+        expect(maintenanceSslCipher).toEqual([{ Variable_name: 'Ssl_cipher', Value: '' }]);
     });
 
     it('round-trips INSERT → SELECT through a real MySQL 8 container', async () => {

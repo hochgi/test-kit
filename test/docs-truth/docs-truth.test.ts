@@ -245,16 +245,39 @@ function markdownSection(text: string, heading: string): string {
     const hashes = heading.match(/^#+/)?.[0]?.length ?? 2;
     const collected: string[] = [];
     const deeper = new RegExp(`^#{1,${String(hashes)}}\\s`);
+    // A `# comment` line inside a fenced block (bash, yaml) is not a heading.
+    let inFence = false;
     for (let i = start + 1; i < lines.length; i += 1) {
         const line = lines[i];
-        if (line !== undefined && deeper.test(line)) {
+        if (line === undefined) {
+            continue;
+        }
+        if (!inFence && deeper.test(line)) {
             break;
         }
-        if (line !== undefined) {
-            collected.push(line);
+        if (/^\s*```/.test(line)) {
+            inFence = !inFence;
         }
+        collected.push(line);
     }
     return collected.join('\n');
+}
+
+/** Top-level `- ` bullets of a markdown section, each with its indented continuation lines. */
+function markdownBullets(section: string): string[] {
+    const bullets: string[][] = [];
+    let current: string[] | undefined;
+    for (const line of section.split('\n')) {
+        if (line.startsWith('- ')) {
+            current = [line];
+            bullets.push(current);
+        } else if (current !== undefined && (line.trim() === '' || /^\s/.test(line))) {
+            current.push(line);
+        } else {
+            current = undefined;
+        }
+    }
+    return bullets.map((lines) => lines.join('\n').trim());
 }
 
 function firstFence(section: string): string {
@@ -758,6 +781,50 @@ describe('pg-drizzle README documents the adapter', () => {
         expect(readme, 'seam limit: role-wrapped plain statements cannot run VACUUM').toMatch(/\bVACUUM\b/i);
         expect(readme, 'seam limit: role-wrapped plain statements cannot run CONCURRENTLY').toMatch(
             /\bCONCURRENTLY\b/i,
+        );
+    });
+});
+
+/**
+ * Delta mysql2-326-key-retrieval → "Requirement: Docs state the mysql2 range
+ * and how to connect alongside".
+ */
+describe('mysql docs state the mysql2 range and how to connect alongside', () => {
+    it('README names the range and the own-connection option', () => {
+        const mysqlReadme = readUtf8(path.join(repoRoot, 'packages/mysql/README.md'));
+
+        const install = markdownSection(mysqlReadme, '## Install');
+        expect(install, 'packages/mysql/README.md must have an "## Install" section').not.toEqual('');
+        expect(install, 'install section names the peer mysql2').toMatch(/\bmysql2\b/);
+        expect(install, 'install section states the range starts at mysql2 3.0.0').toMatch(/\b3\.0\.0\b/);
+        expect(install, 'install section states mysql2 3.26 and later are supported').toMatch(/\b3\.26\b/);
+
+        const returns = markdownSection(mysqlReadme, '## What the adapter returns');
+        const containerBullet = markdownBullets(returns).find((bullet) => bullet.startsWith('- `container'));
+        expect(containerBullet, 'the "What the adapter returns" section must have a `container` bullet').toBeDefined();
+        expect(containerBullet, 'container bullet names connectionUri').toMatch(/\bconnectionUri\b/);
+        expect(containerBullet, 'container bullet names the option an own connection needs').toMatch(
+            /allowPublicKeyRetrieval: true/,
+        );
+        expect(containerBullet, 'container bullet scopes the option to mysql2 3.26 and later').toMatch(/\b3\.26\b/);
+    });
+
+    it('api-surface states the pool options', () => {
+        const mysqlApi = markdownSection(apiSurface, '## MySQL Adapter API');
+        expect(mysqlApi, 'docs/api-surface.md must have a "## MySQL Adapter API" section').not.toEqual('');
+        const behaviorAt = mysqlApi.indexOf('\nBehavior:');
+        expect(behaviorAt, 'the MySQL Adapter API section must have a "Behavior:" list').toBeGreaterThan(-1);
+
+        const firstBehavior = markdownBullets(mysqlApi.slice(behaviorAt))[0];
+        expect(firstBehavior, 'the "Behavior:" list must have a first bullet').toBeDefined();
+        expect(firstBehavior, 'first Behavior bullet names allowPublicKeyRetrieval').toMatch(
+            /allowPublicKeyRetrieval: true/,
+        );
+        expect(firstBehavior, 'first Behavior bullet says the pools connect without TLS').toMatch(
+            /(?:without|no|non-)\s*TLS\b/i,
+        );
+        expect(firstBehavior, 'first Behavior bullet scopes the option to mysql2 3.26.0 and later').toMatch(
+            /\b3\.26\b/,
         );
     });
 });
