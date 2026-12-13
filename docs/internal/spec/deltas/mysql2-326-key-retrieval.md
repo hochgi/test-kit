@@ -82,7 +82,7 @@ version the peer range `>=3.0.0` admits, including 3.26.0 and later.
 - **THEN** `container.connectionUri` parses as a `mysql:` URL whose `search` is empty, whose username is `container.username` and whose port is `container.port`
 
 #### Scenario: the option reaches both pools when mysql2 recognises it
-- **WHEN** the adapter is constructed with a mysql2 whose root `ConnectionConfig`, constructed with `{}`, has an own `allowPublicKeyRetrieval` property (3.26.0+), and `createPool` options are recorded
+- **WHEN** the adapter is constructed with a mysql2 whose root `ConnectionConfig`, constructed with `{}`, has an `allowPublicKeyRetrieval` property, own or inherited (3.26.0+ assign it on every instance), and `createPool` options are recorded
 - **THEN** both recorded `createPool` calls carry `allowPublicKeyRetrieval: true`, one with `multipleStatements: false` and one with `multipleStatements: true`, each with `uri` equal to `container.connectionUri` and no key other than `uri`, `multipleStatements` and `allowPublicKeyRetrieval`
 
 #### Scenario: the option is withheld when mysql2 does not recognise it
@@ -96,6 +96,21 @@ version the peer range `>=3.0.0` admits, including 3.26.0 and later.
 #### Scenario: the option is passed when ConnectionConfig throws
 - **WHEN** the adapter is constructed with a mysql2 whose `ConnectionConfig` constructor throws
 - **THEN** both recorded `createPool` calls carry `allowPublicKeyRetrieval: true`
+
+#### Scenario: the option is passed when reading ConnectionConfig throws
+- **WHEN** the adapter is constructed with a mysql2 whose `ConnectionConfig` export is a getter that throws
+- **THEN** construction resolves and both recorded `createPool` calls carry `allowPublicKeyRetrieval: true`
+
+### Requirement: A failed bootstrap releases everything construction acquired
+This requirement restates existing behaviour; the refactor in this change
+moved the code that implements it. When `bootstrap` rejects during
+construction, `createProbedMysqlAdapter` SHALL end both pools, dispose the
+probe root, stop the container, and then reject with the bootstrap's own
+error, unchanged.
+
+#### Scenario: construction rejects with the bootstrap's error and cleans up
+- **WHEN** the adapter is constructed with a `bootstrap` that rejects with a given `Error`
+- **THEN** construction rejects with that same `Error` object, `end()` has been called on both pools, the container's `stop()` has been called, and a later `rig.close()` resolves without trying to close the adapter
 
 #### Scenario: both pools connect without TLS
 - **WHEN** an adapter has been constructed, the bootstrap reads `SHOW SESSION STATUS LIKE 'Ssl_cipher'` through `maintenance`, and the SUT sends the same statement through the probed `adapter`
@@ -179,6 +194,8 @@ sequenceDiagram
 | Hardening the detection against a future mysql2 that keeps `allowPublicKeyRetrieval` but stops assigning it on every `ConnectionConfig` (e.g. also count it as recognised when a readable `mysql2/package.json` says ≥ 3.26) | Every mysql2 published today (3.0.0–3.26.6) is classified correctly. If a later release changes how the field is assigned, the option is withheld and construction rejects with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` — the dev-dependency bump in this repo would show it in CI, but a consumer could hit it first |
 | `markdownSection` fence handling for `~~~` and longer backtick fences (docs-truth helper) | Library docs use only three-backtick fences today; an unbalanced fence of another kind would let a section run past its next heading |
 | An adapter option for TLS, a pinned `serverPublicKey`, or pass-through pool options | Consumers cannot harden or tune the adapter's own pools. Nobody has asked |
+| The M4 test ("adapter.query() uses the text protocol", `mysql.test.ts`) rests on a false premise: `pool.execute("SHOW TABLES LIKE 'users'")` succeeds on `mysql:8.0`. Pre-existing | `execute`/`query` protocol routing in the driver is untested; mutants there survive. A counter such as `Com_stmt_prepare` would tell the protocols apart |
+| `vitest.mutation.config.ts` sets no `testTimeout`/`hookTimeout`. Pre-existing | `crap:changed` and the mysql Stryker dry run hit the 5 s / 10 s defaults on PGlite boots and container starts under load |
 | Folding this delta into `docs/internal/spec/mysql.md` | Done by the orchestrator after merge |
 
 ## Acceptance mapping
@@ -239,7 +256,8 @@ sequenceDiagram
    root-level install leaves a nested 3.26.x copy that `dist/` and the tests
    load first), then
    `npm run build && npx vitest run --project mysql --reporter=verbose` is
-   green with all 15 mysql tests passed, not skipped (the "not recognised"
+   green with every mysql test passed and none skipped (21 at the time of
+   writing: 15 Docker, 6 Docker-free) (the "not recognised"
    path runs, and scenario 3 discriminates). Then `npm ci` restores the
    lockfile. Repeat with 3.25.0. Record both runs in the PR.
 8. **Docs.** `packages/mysql/README.md` and `docs/api-surface.md` carry the
