@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit-redis",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Probe-driven cache adapter backed by ioredis-mock",
   "keywords": [
     "testing",
@@ -58,7 +58,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "ioredis-mock": "^8.13.0"
+    "ioredis-mock": "^9.0.0"
   },
   "peerDependencies": {
     "@hochgi/test-kit": "^2.0.0"
