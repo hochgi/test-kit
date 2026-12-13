@@ -110,7 +110,7 @@ error, unchanged.
 
 #### Scenario: construction rejects with the bootstrap's error and cleans up
 - **WHEN** the adapter is constructed with a `bootstrap` that rejects with a given `Error`
-- **THEN** construction rejects with that same `Error` object, `end()` has been called on both pools, the container's `stop()` has been called, and a later `rig.close()` resolves without trying to close the adapter
+- **THEN** construction rejects with that same `Error` object, `end()` has been called on both pools, the probe root has been disposed, the container's `stop()` has been called, and a later `rig.close()` resolves without trying to close the adapter
 
 #### Scenario: both pools connect without TLS
 - **WHEN** an adapter has been constructed, the bootstrap reads `SHOW SESSION STATUS LIKE 'Ssl_cipher'` through `maintenance`, and the SUT sends the same statement through the probed `adapter`

@@ -117,19 +117,36 @@ vi.mock('@testcontainers/mysql', () => {
     return { MySqlContainer };
 });
 
+/**
+ * The options a mock `ConnectionConfig` reads. Like every real mysql2 3.x
+ * (whose constructor reads `options.isServer` first), each mock reads its
+ * argument before anything else, so constructing one with none throws a
+ * `TypeError`.
+ */
+interface ConnectionConfigOptions {
+    readonly host?: string;
+    readonly allowPublicKeyRetrieval?: boolean;
+}
+
 /** mysql2 3.26.0+: every instance gets the option, `false` unless asked for. */
 class RecognisingConnectionConfig {
     readonly host: string;
     readonly allowPublicKeyRetrieval: boolean;
 
-    constructor(options: { readonly allowPublicKeyRetrieval?: boolean }) {
-        this.host = 'localhost';
+    constructor(options: ConnectionConfigOptions) {
+        this.host = options.host ?? 'localhost';
         this.allowPublicKeyRetrieval = options.allowPublicKeyRetrieval === true;
     }
 }
 
 /** A mysql2 that declares the option on the prototype instead of on each instance. */
 class InheritingConnectionConfig {
+    readonly host: string;
+
+    constructor(options: ConnectionConfigOptions) {
+        this.host = options.host ?? 'localhost';
+    }
+
     get allowPublicKeyRetrieval(): boolean {
         return false;
     }
@@ -139,8 +156,8 @@ class InheritingConnectionConfig {
 class UnawareConnectionConfig {
     readonly host: string;
 
-    constructor() {
-        this.host = 'localhost';
+    constructor(options: ConnectionConfigOptions) {
+        this.host = options.host ?? 'localhost';
     }
 }
 
