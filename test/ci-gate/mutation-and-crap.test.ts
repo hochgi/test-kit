@@ -286,11 +286,22 @@ function mutantCounts(report: unknown): { total: number; killed: number } {
     return { total, killed };
 }
 
-function coverageKeys(): string[] {
+function readCoverageFinal(): Record<string, unknown> {
     const reportPath = path.join(repoRoot, 'coverage', 'coverage-final.json');
     expect(existsSync(reportPath), 'coverage/coverage-final.json must exist').toBe(true);
     const parsed: unknown = JSON.parse(readUtf8(reportPath));
-    return isRecord(parsed) ? Object.keys(parsed) : [];
+    return isRecord(parsed) ? parsed : {};
+}
+
+function coverageKeys(): string[] {
+    return Object.keys(readCoverageFinal());
+}
+
+function statementHits(fileCoverage: unknown): unknown[] {
+    if (!isRecord(fileCoverage) || !isRecord(fileCoverage['s'])) {
+        return [];
+    }
+    return Object.values(fileCoverage['s']);
 }
 
 type SpawnResult = { status: number | null; stdout: string; stderr: string; error: Error | undefined };
@@ -321,6 +332,31 @@ function spawnTimeout(command: string, args: string[], timeout: number): Promise
             resolve({ status, stdout, stderr, error: error ?? killed });
         });
     });
+}
+
+/** Mutation-config istanbul coverage run for package core, covering duration.test.ts only. */
+async function runDurationCoverage(): Promise<void> {
+    expect(existsSync(path.join(repoRoot, mutationConfigRelative)), 'vitest.mutation.config.ts must exist').toBe(true);
+    writeStrykerPackage('core');
+    rmSync(path.join(repoRoot, 'coverage'), { recursive: true, force: true });
+    const vitestBin = path.join(repoRoot, 'node_modules', '.bin', 'vitest');
+    const result = await spawnTimeout(
+        vitestBin,
+        [
+            'run',
+            '--config',
+            mutationConfigRelative,
+            '--coverage',
+            '--coverage.provider',
+            'istanbul',
+            '--coverage.reporter',
+            'json',
+            'packages/core/test/unit/duration.test.ts',
+        ],
+        60_000,
+    );
+    expect(result.error, 'istanbul coverage run must not time out').toBeUndefined();
+    expect(result.status, 'istanbul coverage run must exit 0').toBe(0);
 }
 
 afterEach(() => {
@@ -645,29 +681,7 @@ describe('CRAP scores source functions from istanbul coverage', () => {
 
 describe('Istanbul coverage keys are TypeScript sources', () => {
     it('istanbul coverage keys are TypeScript sources', async () => {
-        expect(existsSync(path.join(repoRoot, mutationConfigRelative)), 'vitest.mutation.config.ts must exist').toBe(
-            true,
-        );
-        writeStrykerPackage('core');
-        rmSync(path.join(repoRoot, 'coverage'), { recursive: true, force: true });
-        const vitestBin = path.join(repoRoot, 'node_modules', '.bin', 'vitest');
-        const result = await spawnTimeout(
-            vitestBin,
-            [
-                'run',
-                '--config',
-                mutationConfigRelative,
-                '--coverage',
-                '--coverage.provider',
-                'istanbul',
-                '--coverage.reporter',
-                'json',
-                'packages/core/test/unit/duration.test.ts',
-            ],
-            60_000,
-        );
-        expect(result.error, 'istanbul coverage run must not time out').toBeUndefined();
-        expect(result.status, 'istanbul coverage run must exit 0').toBe(0);
+        await runDurationCoverage();
         const keys = coverageKeys();
         expect(
             keys.some((key) => key.includes('packages/core/src/') && key.endsWith('.ts')),
@@ -677,6 +691,24 @@ describe('Istanbul coverage keys are TypeScript sources', () => {
             keys.some((key) => key.includes('packages/core/dist/')),
             'coverage-final.json must not have a packages/core/dist/ key',
         ).toBe(false);
+    }, 60_000);
+
+    it('an untested source file is in coverage at 0%', async () => {
+        await runDurationCoverage();
+        const coverage = readCoverageFinal();
+        const factoryKey = Object.keys(coverage).find((key) => key.endsWith('/packages/sql/src/factory.ts'));
+        expect(
+            factoryKey,
+            'coverage-final.json must have a packages/sql/src/factory.ts key even though duration.test.ts never imports it',
+        ).toEqual(expect.any(String));
+        const hits = statementHits(coverage[factoryKey ?? '']);
+        expect(hits.length, 'packages/sql/src/factory.ts must have statements in coverage-final.json').toBeGreaterThan(
+            0,
+        );
+        expect(
+            hits.filter((hit) => hit !== 0),
+            'every statement hit count under packages/sql/src/factory.ts must be 0',
+        ).toEqual([]);
     }, 60_000);
 });
 

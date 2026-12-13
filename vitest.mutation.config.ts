@@ -87,6 +87,12 @@ export default defineConfig({
         typecheck: {
             enabled: false,
         },
+        // Vitest 4+ dropped `coverage.all`: without an include, files no test
+        // imports vanish from coverage-final.json instead of scoring 0%, and
+        // `npm run crap` stops flagging them.
+        coverage: {
+            include: ['packages/*/src/**/*.ts'],
+        },
         server: {
             deps: {
                 inline: [/^@hochgi\//], // transform @hochgi/ workspace packages

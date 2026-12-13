@@ -917,7 +917,7 @@ describe('tech-design build section matches the manifests', () => {
         expect(build).toMatch(/lint --workspaces --if-present/);
         expect(build).toMatch(/format:check/);
         expect(build).toMatch(/"vite":\s*"\^6|"vite":\s*"6/);
-        expect(build).toMatch(/"vitest":\s*"\^3|"vitest":\s*"3/);
+        expect(build).toMatch(/"vitest":\s*"\^5|"vitest":\s*"5/);
         expect(build).toMatch(/"eslint":\s*"\^8|"eslint":\s*"8/);
         expect(build).toMatch(/pretest/);
         expect(build).not.toMatch(/test:watch/);
