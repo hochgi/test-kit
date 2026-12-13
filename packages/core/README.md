@@ -86,6 +86,12 @@ The rig:
 
 - shares a single `defaultTimeout` and `Clock` across every attached probe;
 - closes attached `ProbedResource`s in LIFO order on `close()`;
+- refuses `attach` once `close()` has been called, with a plain `Error`
+  whose message is `"Harness is closed."`, and closes what it refuses first
+  (best-effort, at most once per rig: not what has no `close()`, is already
+  attached, or was already refused by this rig; a `close()` that throws or
+  rejects goes to `console.error`). For a Promise attached before `close()`
+  that resolves after it, the rejection comes after that `close()` settles;
 - exposes `rig.expect.sequence([...])` and `rig.expect.allOf([...])`
   for asserting orderings across probes (see
   [`docs/api-surface.md`](../../docs/api-surface.md#rig)).

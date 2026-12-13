@@ -196,11 +196,28 @@ export interface Rig {
      * Implementation sketch:
      *
      *     attach(adapter) {
-     *         if (isClosed) throw new Error('Harness is closed.');
-     *         if (isPromise(adapter)) return adapter.then((a) => this.attach(a));
+     *         if (isClosed) {
+     *             // Close what is refused first: an adapter now (not awaited),
+     *             // a Promise's value once it resolves (a rejection is reported).
+     *             closeRefused(adapter);
+     *             throw new Error('Harness is closed.');
+     *         }
+     *         if (isPromise(adapter)) {
+     *             return adapter.then(async (a) => {
+     *                 if (!isClosed) return this.attach(a);
+     *                 await closeRefused(a); // reject only once close() settles
+     *                 throw new Error('Harness is closed.');
+     *             });
+     *         }
      *         this.registered.push(adapter);
      *         return adapter;
      *     }
+     *
+     * `closeRefused` is best-effort and closes a value at most once per
+     * rig: it skips an adapter with no `close()`, one already registered
+     * (`close()` closes those), or one this rig already refused, and
+     * reports a `close()` that throws or rejects with `console.error`. The
+     * refusal is a plain `Error` whose message is `Harness is closed.`.
      */
     attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: T): T;
     attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: Promise<T>): Promise<T>;
@@ -297,9 +314,27 @@ Behavior:
   resolves to the registered adapter. Standard usage is
   `const db = await rig.attach(createProbedKyselyAdapter(...))`,
   which makes registration explicit in the await.
-- If `attach` is called after `close()`, it throws
-  `Error("Harness is closed.")` synchronously (sync path) or rejects
-  (Promise path).
+- If `attach` is called after `close()` (including while `close()` is
+  still running), it throws `Error("Harness is closed.")` synchronously,
+  for an adapter and a Promise alike. A Promise attached *before*
+  `close()` that resolves after it makes the returned Promise reject with
+  the same error.
+- What `attach` refuses because the rig is closed is closed first,
+  best-effort and at most once per rig, unless it has no `close()`, is
+  already attached (`close()` has closed it), or was already refused by
+  this rig:
+  - an adapter passed after `close()` has its `close()` called, not
+    awaited, before the synchronous throw;
+  - a Promise passed after `close()` has its value closed when it
+    resolves; if it rejects instead, the rejection is reported with
+    `console.error` rather than left unhandled;
+  - a Promise attached before `close()` that resolves after it has its
+    value closed, and the returned Promise rejects only after that
+    `close()` settles. If that Promise rejects instead, the returned
+    Promise rejects with its error and nothing is reported.
+
+  A `close()` that throws or rejects is reported with `console.error`, and
+  the refusal is a plain `Error("Harness is closed.")` either way.
 - `reset(options?)`:
   - Calls `reset()` on every attached adapter (in registration order)
     that implements it. Adapters without `reset()` are skipped.

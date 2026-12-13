@@ -62,6 +62,14 @@ export interface Rig {
     /**
      * Registers a probed adapter, or a lifecycle-only resource (`reset()` +
      * `close()`, no `adapter` / `probe`), for `reset()` and `close()`.
+     *
+     * Once `close()` has been called, `attach` refuses with a plain `Error`
+     * whose message is `Harness is closed.`: a synchronous throw, or, for a
+     * promise attached before `close()` that resolves after it, the returned
+     * promise's rejection. What it refuses is closed first, best-effort and at
+     * most once per rig: not when it has no `close()`, is already attached, or
+     * was already refused by this rig. Errors go to `console.error`. On the
+     * promise path the rejection comes after that `close()` settles.
      */
     attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: T): T;
     attach<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(adapter: Promise<T>): Promise<T>;
@@ -87,20 +95,78 @@ function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
     );
 }
 
+// ── Refused attach ─────────────────────────────────────────────────────────
+// What `attach` refuses because the rig is closed is closed first,
+// best-effort, at most once per rig; errors go to `console.error`, as
+// `rig.close()` reports its own.
+
+interface Refusals {
+    /**
+     * `attach` on a closed rig: closes the object (not awaited), or the value
+     * of a promise once it resolves (a rejection is reported, not left
+     * unhandled), and returns the refusal to throw.
+     */
+    refuse(adapter: unknown): Error;
+    /** The value of a promise attached before close that resolved after it: rejects once its `close()` has settled. */
+    refuseResolved(value: unknown): Promise<never>;
+}
+
+/** One rig's refusals, given its attached list. It remembers what it has refused, so nothing is closed twice. */
+function createRefusals(attached: ReadonlyArray<unknown>): Refusals {
+    // A Set, not a WeakSet: WeakSet.add throws on a primitive passed past the types. It holds each refused value for the rig's life.
+    const refused = new Set<unknown>();
+
+    /**
+     * Calls `close()` on a refused value, unless it is nullish, attached
+     * (`rig.close()` closes those), already refused, or has no `close`. Marks
+     * it refused first, so a `close()` that re-attaches it does not recurse.
+     * Reads and calls `close` synchronously, so a throw (or a throwing getter)
+     * is reported before this returns; settles once `close()` has, and never
+     * rejects.
+     */
+    async function closeRefused(value: unknown): Promise<void> {
+        if (value === null || value === undefined || attached.includes(value) || refused.has(value)) return;
+        refused.add(value);
+        try {
+            // Safe: `value` is non-nullish, so reading `close` is defined; it is called only after the typeof check.
+            const target = value as AttachedAdapter;
+            const close = target.close;
+            if (typeof close === 'function') await close.call(target);
+        } catch (e) {
+            console.error('Close error of an adapter refused by a closed rig:', e);
+        }
+    }
+
+    return {
+        refuse(adapter) {
+            // Reading or calling `then` can throw; that is reported, and the refusal stays the error to throw.
+            try {
+                if (isPromiseLike(adapter)) {
+                    adapter.then(closeRefused, (reason: unknown) =>
+                        console.error('Rejection of an adapter promise refused by a closed rig:', reason),
+                    );
+                } else {
+                    void closeRefused(adapter);
+                }
+            } catch (e) {
+                console.error('Then error of an adapter refused by a closed rig:', e);
+            }
+            return errors.harnessClosed();
+        },
+        async refuseResolved(value) {
+            await closeRefused(value);
+            throw errors.harnessClosed();
+        },
+    };
+}
+
 function isObservationStep(step: SequenceStep): step is Observation<unknown> {
     return typeof step === 'object' && step !== null && (step as Observation<unknown>).kind === 'observe';
 }
 
-// eslint-disable-next-line max-lines-per-function -- existing function over the published budget; extract on next touch
-export function createRig(options?: CreateRigOptions): Rig {
-    const clock = options?.clock ?? autoDetectClock();
-    const defaultTimeout = options?.defaultTimeout ?? seconds(5);
-    const safetyTimeout = options?.safetyTimeout === undefined ? seconds(30) : options.safetyTimeout;
-
-    const adapters: AttachedAdapter[] = [];
-    let closed = false;
-
-    const expectImpl: RigExpectations = {
+/** The cross-probe expectations behind `rig.expect`: `sequence` and `allOf`. */
+function createRigExpectations(): RigExpectations {
+    return {
         async sequence<S extends ReadonlyArray<SequenceStep>>(
             steps: S,
             opts: { readonly within: Duration },
@@ -164,6 +230,31 @@ export function createRig(options?: CreateRigOptions): Rig {
             return settled.map((r) => (r as PromiseFulfilledResult<unknown>).value) as SequenceResult<S>;
         },
     };
+}
+
+export function createRig(options?: CreateRigOptions): Rig {
+    const clock = options?.clock ?? autoDetectClock();
+    const defaultTimeout = options?.defaultTimeout ?? seconds(5);
+    const safetyTimeout = options?.safetyTimeout === undefined ? seconds(30) : options.safetyTimeout;
+
+    const adapters: AttachedAdapter[] = [];
+    let closed = false;
+    const refusals = createRefusals(adapters);
+
+    const expectImpl = createRigExpectations();
+
+    const attachImpl = <T extends ProbedAdapter<unknown, unknown> | ProbedResource>(
+        adapter: T | Promise<T>,
+    ): T | Promise<T> => {
+        if (closed) {
+            throw refusals.refuse(adapter);
+        }
+        if (isPromiseLike(adapter)) {
+            return adapter.then((a) => (closed ? refusals.refuseResolved(a) : rig.attach(a)));
+        }
+        adapters.push(adapter as unknown as AttachedAdapter);
+        return adapter;
+    };
 
     const rig: Rig = {
         get clock() {
@@ -179,18 +270,7 @@ export function createRig(options?: CreateRigOptions): Rig {
             return expectImpl;
         },
 
-        attach: (<T extends ProbedAdapter<unknown, unknown> | ProbedResource>(
-            adapter: T | Promise<T>,
-        ): T | Promise<T> => {
-            if (closed) {
-                throw errors.harnessClosed();
-            }
-            if (isPromiseLike(adapter)) {
-                return adapter.then((a) => rig.attach(a));
-            }
-            adapters.push(adapter as unknown as AttachedAdapter);
-            return adapter;
-        }) as Rig['attach'],
+        attach: attachImpl as Rig['attach'],
 
         async reset(options?: { keepRules?: boolean }) {
             if (closed) throw errors.harnessClosed();
