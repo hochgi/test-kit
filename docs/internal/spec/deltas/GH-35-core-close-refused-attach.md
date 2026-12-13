@@ -48,8 +48,10 @@ endpoints while the rig is open.
 ## MODIFIED Requirements
 
 ### Requirement: Rig lifecycle behaviour
-(in `docs/internal/spec/core-public-api.md`; only the after-close bullet
-changes, and the scenarios below are added)
+(in `docs/internal/spec/core-public-api.md`; the after-close bullet is
+replaced by the first bullet below, the "Refused objects are closed" bullet
+is added after it, and the scenarios below are added. The other bullets of
+the requirement are unchanged)
 
 - After close, `attach` SHALL **throw synchronously** with
   `Harness is closed.` — including when a promise is passed after close — and
@@ -93,7 +95,8 @@ unchanged); `console.error` follows `rig.close()` in
 - **WHEN** `rig.attach({ reset, close: spyC })` is called
 - **THEN** it throws synchronously an `Error` whose message is exactly
   `Harness is closed.`
-- **AND** `spyC` was called once by the time the throw is caught
+- **AND** `spyC` was called once by the time the throw is caught, with `this` bound to the refused
+  object (as `rig.close()` calls `adapter.close()`)
 
 #### Scenario: a promise passed after close is closed when it resolves
 - **GIVEN** a closed rig and a deferred promise of `{ reset, close: spyC }`

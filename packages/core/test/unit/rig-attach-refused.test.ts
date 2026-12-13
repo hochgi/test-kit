@@ -112,11 +112,14 @@ describe('Rig.attach after close closes what it refuses', () => {
     it('an object attached after close is closed, and attach still throws', async () => {
         const rig = await closedRig();
         const spyC = vi.fn();
+        const resource = { reset: vi.fn(), close: spyC };
 
-        expect(() => rig.attach({ reset: vi.fn(), close: spyC })).toThrow(refusal());
+        expect(() => rig.attach(resource)).toThrow(refusal());
         expect(spyC).toHaveBeenCalledTimes(1);
+        // Called as a method, as `rig.close()` calls `adapter.close()`: a class resource's close() reads `this`.
+        expect(spyC.mock.contexts[0], '`this` of the refused close() call').toBe(resource);
 
-        // Requirement line: "call that object's close() exactly once".
+        // Requirement line: "call that object's close(), best-effort, at most once per rig".
         await nextMacrotask();
         expect(spyC).toHaveBeenCalledTimes(1);
     });
