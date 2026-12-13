@@ -340,7 +340,11 @@ Root `package.json` SHALL define `crap` and `crap:changed`.
 `@vitest/coverage-istanbul` SHALL be a root devDependency. Neither crap
 script SHALL be a step of `scripts.check`. Coverage collection SHALL use
 the mutation Vite config so `coverage-final.json` keys are
-`packages/*/src/**/*.ts` files, not `packages/*/dist/**/*.js`.
+`packages/*/src/**/*.ts` files, not `packages/*/dist/**/*.js`. The
+coverage set SHALL include every `packages/*/src/**/*.ts` file with
+executable statements whether or not a test imports it, so an untested
+source file scores at 0% coverage instead of being absent from the
+report.
 
 #### Scenario: crap-report.js lives under the existing scripts directory
 - **WHEN** `scripts/` is listed
@@ -367,6 +371,13 @@ the mutation Vite config so `coverage-final.json` keys are
 - **THEN** `coverage/coverage-final.json` has at least one key whose
   path contains `packages/core/src/` and ends with `.ts`, and has no key
   whose path contains `packages/core/dist/`
+
+#### Scenario: an untested source file is in coverage at 0%
+- **WHEN** that same coverage run covers only
+  `packages/core/test/unit/duration.test.ts`
+- **THEN** `coverage/coverage-final.json` has a key for
+  `packages/sql/src/factory.ts`, which that test never imports, and every
+  statement hit count under that key is 0
 
 ### Requirement: changed-src.sh resolves origin/main and packages/*/src
 `scripts/changed-src.sh` SHALL define `resolve_patch_base` that prefers
@@ -610,6 +621,7 @@ sequenceDiagram
 | Core mutation include is all in-process package tests, minus mysql and four layout files | `probe-engine.ts` scored 0% killed against core's 18 remaining tests | Spike measurement |
 | `concurrency: 1` only for mysql; mysql include is that package's tests and is not excluded | Only mysql starts Testcontainers; Vitest exclude wins over include | Source + Bugbot on RD-24153 |
 | Istanbul, not v8; `thresholds.break: null`; not a step of `npm run check` | Coverage keys are `packages/*/src/**/*.ts`; P00 pinned the five-step check chain | Spike + source (`ci-gate.md`) |
+| `coverage.include: ['packages/*/src/**/*.ts']` in the mutation config | Vitest 4 removed `coverage.all`; without an include, untested src files dropped out of `coverage-final.json` and the full `npm run crap` report stopped flagging them | Source (`crap-report.js` scores every coverage key) + Vitest 3 precedent |
 | `changed-src.sh` prefers `origin/main` then `main`; pathspec `packages/*/src` | Ticket named those two bugs | Ticket |
 | One comma-joined `--mutate`, not three `--mutate` flags | Stryker 10 parses `--mutate` with a comma splitter and keeps only the last occurrence, so three flags collapsed to the bare `!*.d.ts` negation and every package instrumented 0 mutants | Measurement (RD-24255): shipped runner on `sql` went from `Instrumented 0 source file(s) with 0 mutant(s)` (exit 1) to `Instrumented 3 source file(s) with 49 mutant(s)`, 15 killed; `--mutate "packages/sql/src/**/*.ts,!packages/sql/src/**/factory.ts"` instrumented 2 files, so a negation inside the comma list is still honoured |
 
@@ -653,3 +665,4 @@ sequenceDiagram
 21. `test:mutation` / `test:mutation:changed` / `crap` / `crap:changed` exist and are not steps of `scripts.check`; a zero-mutant Stryker success exits non-zero.
 22. Mysql mutation include is `packages/mysql/test/**/*.test.ts` and that glob is not excluded; core mutation still excludes mysql tests.
 23. `scripts/mutation-package.sh` passes `--mutate` exactly once with the comma-joined `*.ts` / `*.tsx` / `!*.d.ts` globs, and running the shipped runner end to end against `sql` exits 0 with more than 0 mutants and more than 0 killed.
+24. A mutation-config istanbul coverage run of `duration.test.ts` alone has a `packages/sql/src/factory.ts` key with every statement hit count 0.
