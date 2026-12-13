@@ -4,9 +4,26 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A dependency joins the first group it matches. Majors that match no
+    # group arrive as one PR per dependency, so each migration lands alone.
     groups:
+      # Low-risk dev bumps land together as one PR.
       dev-dependencies:
         dependency-type: development
+        update-types: [minor, patch]
+        # kysely is 0.x: a minor (0.28 -> 0.29) is breaking, so it arrives alone.
+        exclude-patterns: [kysely]
+      # @nestjs/testing peers on matching @nestjs/common and @nestjs/core
+      # majors, so they only resolve when they move together.
+      nestjs-major:
+        dependency-type: development
+        patterns: ['@nestjs/*']
+        update-types: [major]
+      # The runtime and its DefinitelyTyped types move as a pair.
+      fake-timers-major:
+        dependency-type: development
+        patterns: ['@sinonjs/fake-timers', '@types/sinonjs__fake-timers']
+        update-types: [major]
   - package-ecosystem: github-actions
     directory: /
     schedule:
