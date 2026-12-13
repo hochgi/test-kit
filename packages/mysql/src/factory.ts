@@ -127,15 +127,16 @@ function publicKeyRetrievalOptions(): Pick<PoolOptions, 'allowPublicKeyRetrieval
  * export `ConnectionConfig` is a class in every 3.x (the typings declare only
  * an interface, so it is read as `unknown` and narrowed); 3.26.0+ assign the
  * option on every instance, earlier versions never do. Constructing it with no
- * options logs nothing. When the check cannot run, the answer is "recognised":
- * an extra warning line is recoverable, a refused handshake is not.
+ * options logs nothing. When the check cannot run (no class is exported, or
+ * reading or constructing it throws), the answer is "recognised": an extra
+ * warning line is recoverable, a refused handshake is not.
  */
 function recognisesPublicKeyRetrieval(): boolean {
-    const connectionConfig: unknown = Reflect.get(mysql2, 'ConnectionConfig');
-    if (typeof connectionConfig !== 'function') {
-        return true;
-    }
     try {
+        const connectionConfig: unknown = Reflect.get(mysql2, 'ConnectionConfig');
+        if (typeof connectionConfig !== 'function') {
+            return true;
+        }
         // [[Construct]] always yields an object, whatever the constructor returns.
         const defaults: object = Reflect.construct(connectionConfig, [{}]);
         return 'allowPublicKeyRetrieval' in defaults;
