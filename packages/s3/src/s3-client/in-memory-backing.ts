@@ -371,8 +371,7 @@ export class InMemoryS3Backing {
         }
         const tagSet =
             ((input.Tagging as { TagSet?: Array<{ Key: string; Value: string }> })?.TagSet as
-                | ReadonlyArray<{ Key: string; Value: string }>
-                | undefined) ?? [];
+                ReadonlyArray<{ Key: string; Value: string }> | undefined) ?? [];
         idx.objects.set(key, { ...obj, tagSet });
         return {};
     }
