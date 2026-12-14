@@ -26,6 +26,14 @@ printf '  %s\n' "${FILES[@]}"
 
 rm -f .stryker-package coverage/coverage-final.json
 
+# Without Docker the mysql integration suites skip and a mysql change scores
+# as uncovered. Make an unreachable Docker fail the run when mysql is scored.
+for f in "${FILES[@]}"; do
+  case "$f" in
+    packages/mysql/src/*) export TEST_KIT_REQUIRE_DOCKER=1 ;;
+  esac
+done
+
 npx vitest run --config vitest.mutation.config.ts \
   --coverage \
   --coverage.provider istanbul \

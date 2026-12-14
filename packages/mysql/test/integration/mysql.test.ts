@@ -26,23 +26,11 @@
  * The describe owns the container and the hooks; its tests are registered by
  * the group functions below it, which share the suite state at module scope.
  */
-import { execSync } from 'node:child_process';
 import { createConnection, type Connection, type RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRig, type Rig } from '@hochgi/test-kit';
 import { createProbedMysqlAdapter, type ProbedMysqlAdapter } from '@hochgi/test-kit-mysql';
-
-// Evaluate Docker availability once at module load for describe.skipIf.
-function dockerAvailable(): boolean {
-    try {
-        execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-const hasDocker = dockerAvailable();
+import { hasDocker } from './docker.js';
 
 /** One row of `SHOW [SESSION | GLOBAL] STATUS`. */
 interface SessionStatusRow {

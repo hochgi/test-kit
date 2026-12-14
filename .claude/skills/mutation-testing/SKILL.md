@@ -49,6 +49,24 @@ mysql tests are not excluded.
 
 `concurrency` is `1` for `mysql` (Testcontainers). Other packages use `4`.
 
+## Timeouts and Docker
+
+The mutation config is one flat project, so every test in a run shares one
+`testTimeout` and one `hookTimeout`. It takes the longest that a package in
+scope declares in its own `packages/<dir>/vite.config.ts`: 120 s whenever mysql
+is in scope, 60 s for the PGlite packages, and Vitest's 5 s / 10 s defaults for
+a package that declares neither. When a package's tests time out only under
+Stryker or CRAP, raise that package's own timeouts. Do not pass
+`--testTimeout` by hand to get a report.
+
+`test:mutation -- mysql` and `crap:changed` on a mysql `src` change set
+`TEST_KIT_REQUIRE_DOCKER=1`. With that set, an unreachable Docker fails the
+mysql integration files at import instead of skipping them. A skipped suite
+would give Stryker no covering tests and CRAP no coverage, without saying so.
+Start Docker before scoring mysql. `test:mutation:changed` on a mysql change
+stops at mysql when Docker is unreachable, and the packages after it are not
+mutated. `npm run crap` does not set the variable.
+
 ## Zero mutants is a failure
 
 A Stryker JSON report with 0 mutants is a defect, including the case

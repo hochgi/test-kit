@@ -140,10 +140,25 @@ function aliasMap(config: unknown): Record<string, string> {
     return out;
 }
 
+type TimeoutOption = 'testTimeout' | 'hookTimeout';
+type Timeouts = Record<TimeoutOption, number | undefined>;
+
+const timeoutOptions: readonly TimeoutOption[] = ['testTimeout', 'hookTimeout'];
+
+function testTimeouts(config: unknown): Timeouts {
+    const test = isRecord(config) && isRecord(config['test']) ? config['test'] : {};
+    const option = (name: TimeoutOption): number | undefined => {
+        const value = test[name];
+        return typeof value === 'number' ? value : undefined;
+    };
+    return { testTimeout: option('testTimeout'), hookTimeout: option('hookTimeout') };
+}
+
 async function loadMutationConfig(): Promise<{
     include: string[];
     exclude: string[];
     aliases: Record<string, string>;
+    timeouts: Timeouts;
 }> {
     const { loadConfigFromFile } = await import('vite');
     const loaded = await loadConfigFromFile(
@@ -156,7 +171,34 @@ async function loadMutationConfig(): Promise<{
     const config = loaded?.config;
     const globs = mutationIncludeExclude(config);
     expect(globs.include.length, 'loaded mutation config must set test.include').toBeGreaterThan(0);
-    return { ...globs, aliases: aliasMap(config) };
+    return { ...globs, aliases: aliasMap(config), timeouts: testTimeouts(config) };
+}
+
+/** The timeouts `packages/<dir>/vite.config.ts` declares for its own tests. */
+async function loadPackageTimeouts(dir: string): Promise<Timeouts> {
+    const { loadConfigFromFile } = await import('vite');
+    const configFile = path.join(repoRoot, 'packages', dir, 'vite.config.ts');
+    const loaded = await loadConfigFromFile(
+        { command: 'serve', mode: 'test' },
+        configFile,
+        path.dirname(configFile),
+        'silent',
+    );
+    expect(loaded, `packages/${dir}/vite.config.ts must load`).toBeTruthy();
+    return testTimeouts(loaded?.config);
+}
+
+function packageDirsWithViteConfig(): string[] {
+    return readdirSync(path.join(repoRoot, 'packages'), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .filter((dir) => existsSync(path.join(repoRoot, 'packages', dir, 'vite.config.ts')));
+}
+
+/** The longest value any of `declared` sets for `option`; undefined when none sets it. */
+function longestDeclared(declared: readonly Timeouts[], option: TimeoutOption): number | undefined {
+    const values = declared.map((timeouts) => timeouts[option]).filter((value) => value !== undefined);
+    return values.length === 0 ? undefined : Math.max(...values);
 }
 
 async function loadMutationTestGlobs(): Promise<{ include: string[]; exclude: string[] }> {
@@ -312,9 +354,14 @@ type SpawnResult = { status: number | null; stdout: string; stderr: string; erro
  * loop, its onTaskUpdate RPC to the main process times out, and the run fails
  * with an unhandled error even though every test passed.
  */
-function spawnTimeout(command: string, args: string[], timeout: number): Promise<SpawnResult> {
+function spawnTimeout(
+    command: string,
+    args: string[],
+    timeout: number,
+    env: NodeJS.ProcessEnv = process.env,
+): Promise<SpawnResult> {
     return new Promise((resolve) => {
-        const child = spawn(command, args, { cwd: repoRoot, env: process.env, timeout });
+        const child = spawn(command, args, { cwd: repoRoot, env, timeout });
         let stdout = '';
         let stderr = '';
         let error: Error | undefined;
@@ -736,5 +783,275 @@ describe('changed-src.sh resolves origin/main and packages/*/src', () => {
         expect(source.includes('grep -E -v'), 'test/spec exclusion must be ERE').toBe(true);
         expect(source.includes('(test|spec)'), 'test/spec exclusion must use ERE grouping').toBe(true);
         expect(source.includes('\\(test\\|spec\\)'), 'must not use BRE grouping under grep -E').toBe(false);
+    });
+});
+
+const requireDockerVariable = 'TEST_KIT_REQUIRE_DOCKER';
+const crapChangedRelative = 'scripts/crap-changed.sh';
+const pgliteBackedPackages = ['pglite-driver', 'pg-kysely', 'pg-knex', 'pg-sequelize', 'pg-drizzle'] as const;
+const pgliteMinimumTimeout = 60_000;
+/**
+ * Each config load bundles a vite.config.ts through esbuild; the CRAP and core
+ * scenarios load about 27. Vitest's 5 s default is the very timeout this
+ * capability stopped relying on under load.
+ */
+const configLoadTimeout = 60_000;
+
+/** fixtureEnv without TEST_KIT_REQUIRE_DOCKER, optionally with `binDir` first on PATH. */
+function scriptEnv(binDir?: string): NodeJS.ProcessEnv {
+    const env = fixtureEnv();
+    delete env[requireDockerVariable];
+    if (binDir !== undefined) {
+        env['PATH'] = `${binDir}${path.delimiter}${env['PATH'] ?? ''}`;
+    }
+    return env;
+}
+
+function writeExecutable(root: string, relative: string, contents: string): void {
+    writeTreeFile(root, relative, contents);
+    chmodSync(path.join(root, relative), 0o755);
+}
+
+/** A bash line that prints `<label>=<TEST_KIT_REQUIRE_DOCKER, or unset>` to stderr. */
+function echoRequireDocker(label: string): string {
+    return `echo "${label}=\${${requireDockerVariable}:-unset}" >&2\n`;
+}
+
+/** A repository with mysql and sql sources and a Stryker stub that reports one killed mutant. */
+function createMutationPackageFixture(): string {
+    const fixture = mkdtempSync(path.join(tmpdir(), 'mutation-docker-'));
+    gitAt(fixture, ['init', '-b', 'main']);
+    writeExecutable(fixture, mutationPackageRelative, readRequired(mutationPackageRelative));
+    for (const pkg of ['mysql', 'sql'] as const) {
+        writeTreeFile(fixture, `packages/${pkg}/src/index.ts`, 'export const value = 1;\n');
+    }
+    writeExecutable(
+        fixture,
+        'node_modules/.bin/stryker',
+        '#!/usr/bin/env bash\n' +
+            echoRequireDocker('STRYKER_SAW') +
+            `printf '%s' '{"files":{"a.ts":{"mutants":[{"status":"Killed"}]}}}' > reports/mutation/mutation.json\n`,
+    );
+    return fixture;
+}
+
+/** A committed base, then an untracked production file under `packages/<changedPackage>/src`. */
+function createCrapChangedFixture(changedPackage: string): string {
+    const fixture = mkdtempSync(path.join(tmpdir(), 'crap-docker-'));
+    gitAt(fixture, ['init', '-b', 'main']);
+    for (const relative of [changedSrcRelative, crapChangedRelative]) {
+        writeExecutable(fixture, relative, readRequired(relative));
+    }
+    writeTreeFile(fixture, crapReportRelative, "console.error('CRAP_REPORT_RAN');\n");
+    writeExecutable(fixture, 'bin/npx', '#!/usr/bin/env bash\n' + echoRequireDocker('COVERAGE_SAW'));
+    gitAt(fixture, ['add', '.']);
+    gitAt(fixture, ['commit', '--no-gpg-sign', '--no-verify', '-m', 'base']);
+    writeTreeFile(fixture, `packages/${changedPackage}/src/index.ts`, 'export const value = 1;\n');
+    return fixture;
+}
+
+function runCrapChanged(changedPackage: string): ReturnType<typeof spawnSync> & { output: string } {
+    const fixture = createCrapChangedFixture(changedPackage);
+    try {
+        const result = spawnSync('bash', [crapChangedRelative], {
+            cwd: fixture,
+            encoding: 'utf8',
+            timeout: 20_000,
+            env: scriptEnv(path.join(fixture, 'bin')),
+        });
+        return { ...result, output: `${result.stdout}\n${result.stderr}` };
+    } finally {
+        rmSync(fixture, { recursive: true, force: true });
+    }
+}
+
+/** Each test file's name, status and load-error message from a Vitest JSON report. */
+function reportFiles(report: unknown): Array<{ name: string; status: unknown; message: string }> {
+    if (!isRecord(report) || !Array.isArray(report['testResults'])) {
+        return [];
+    }
+    return report['testResults'].filter(isRecord).map((file) => ({
+        name: String(file['name']),
+        status: file['status'],
+        message: typeof file['message'] === 'string' ? file['message'] : '',
+    }));
+}
+
+function reportCount(report: unknown, key: string): number | undefined {
+    if (!isRecord(report)) {
+        return undefined;
+    }
+    const value = report[key];
+    return typeof value === 'number' ? value : undefined;
+}
+
+/** The mysql integration files under the mutation config, with a `docker` on PATH that always fails. */
+async function runMysqlIntegrationWithoutDocker(requireDocker: boolean): Promise<SpawnResult & { report: unknown }> {
+    writeStrykerPackage('mysql');
+    const scratch = mkdtempSync(path.join(tmpdir(), 'no-docker-'));
+    try {
+        writeExecutable(scratch, 'bin/docker', '#!/bin/sh\nexit 1\n');
+        const env = scriptEnv(path.join(scratch, 'bin'));
+        if (requireDocker) {
+            env[requireDockerVariable] = '1';
+        }
+        const reportPath = path.join(scratch, 'report.json');
+        const result = await spawnTimeout(
+            path.join(repoRoot, 'node_modules', '.bin', 'vitest'),
+            [
+                'run',
+                '--config',
+                mutationConfigRelative,
+                '--reporter=default',
+                '--reporter=json',
+                `--outputFile.json=${reportPath}`,
+                'packages/mysql/test/integration',
+            ],
+            60_000,
+            env,
+        );
+        const report: unknown = existsSync(reportPath) ? JSON.parse(readUtf8(reportPath)) : undefined;
+        return { ...result, report };
+    } finally {
+        rmSync(scratch, { recursive: true, force: true });
+    }
+}
+
+describe("The mutation config keeps the scoped packages' declared timeouts", () => {
+    it(
+        "a mysql mutation run keeps mysql's timeouts",
+        async () => {
+            const mysql = await loadPackageTimeouts('mysql');
+            for (const option of timeoutOptions) {
+                expect(mysql[option], `packages/mysql/vite.config.ts must declare ${option}`).toEqual(
+                    expect.any(Number),
+                );
+            }
+            writeStrykerPackage('mysql');
+            const { timeouts } = await loadMutationConfig();
+            expect(timeouts, "the mysql run must use mysql's own timeouts").toEqual(mysql);
+        },
+        configLoadTimeout,
+    );
+
+    it(
+        "the CRAP run takes the longest of every package's timeouts",
+        async () => {
+            const all = await Promise.all(packageDirsWithViteConfig().map(loadPackageTimeouts));
+            const { timeouts } = await loadMutationConfig();
+            expect(timeouts, 'the CRAP run must use the longest timeouts any package declares').toEqual({
+                testTimeout: longestDeclared(all, 'testTimeout'),
+                hookTimeout: longestDeclared(all, 'hookTimeout'),
+            });
+        },
+        configLoadTimeout,
+    );
+
+    it(
+        "a core mutation run does not take mysql's timeouts",
+        async () => {
+            const others = await Promise.all(
+                packageDirsWithViteConfig()
+                    .filter((dir) => dir !== 'mysql')
+                    .map(loadPackageTimeouts),
+            );
+            writeStrykerPackage('core');
+            const { timeouts } = await loadMutationConfig();
+            expect(timeouts, 'the core run must use the longest timeouts of the packages it runs').toEqual({
+                testTimeout: longestDeclared(others, 'testTimeout'),
+                hookTimeout: longestDeclared(others, 'hookTimeout'),
+            });
+        },
+        configLoadTimeout,
+    );
+
+    it(
+        "a package that declares no timeouts runs on Vitest's defaults",
+        async () => {
+            const unset: Timeouts = { testTimeout: undefined, hookTimeout: undefined };
+            expect(await loadPackageTimeouts('mock'), 'packages/mock/vite.config.ts must declare no timeouts').toEqual(
+                unset,
+            );
+            writeStrykerPackage('mock');
+            const { timeouts } = await loadMutationConfig();
+            expect(timeouts, 'the mock run must leave both timeouts unset').toEqual(unset);
+        },
+        configLoadTimeout,
+    );
+});
+
+describe('PGlite-backed packages declare their own timeouts', () => {
+    it(
+        'every PGlite-backed package declares at least 60 s',
+        async () => {
+            for (const dir of pgliteBackedPackages) {
+                const declared = await loadPackageTimeouts(dir);
+                for (const option of timeoutOptions) {
+                    expect(declared[option] ?? 0, `packages/${dir}/vite.config.ts ${option}`).toBeGreaterThanOrEqual(
+                        pgliteMinimumTimeout,
+                    );
+                }
+            }
+        },
+        configLoadTimeout,
+    );
+});
+
+describe('Scoring mysql requires Docker', () => {
+    it('required but unreachable Docker fails the mysql run', async () => {
+        const result = await runMysqlIntegrationWithoutDocker(true);
+        expect(result.error, 'the mysql run must not time out').toBeUndefined();
+        expect(result.status, 'the mysql run must fail when Docker is required and unreachable').not.toBe(0);
+        const files = reportFiles(result.report);
+        expect(files.length, 'both integration files must be reported').toBe(2);
+        for (const file of files) {
+            expect(file.status, `${file.name} must fail to load`).toBe('failed');
+            expect(file.message, `${file.name} must name the variable`).toContain(requireDockerVariable);
+        }
+    }, 60_000);
+
+    it('unreachable Docker without the variable still skips', async () => {
+        const result = await runMysqlIntegrationWithoutDocker(false);
+        expect(result.error, 'the mysql run must not time out').toBeUndefined();
+        expect(result.status, `the mysql run must pass: ${result.stdout}\n${result.stderr}`).toBe(0);
+        const total = reportCount(result.report, 'numTotalTests') ?? 0;
+        expect(total, 'the integration files must register tests').toBeGreaterThan(0);
+        expect(reportCount(result.report, 'numPendingTests'), 'every integration test must be skipped').toBe(total);
+    }, 60_000);
+
+    it('mysql mutation requires Docker, other packages do not', () => {
+        const fixture = createMutationPackageFixture();
+        try {
+            const run = (pkg: string) => {
+                const result = spawnSync('bash', [mutationPackageRelative, pkg], {
+                    cwd: fixture,
+                    encoding: 'utf8',
+                    timeout: 20_000,
+                    env: scriptEnv(),
+                });
+                expect(result.status, `mutation-package ${pkg} must exit 0: ${result.stderr}`).toBe(0);
+                return `${result.stdout}\n${result.stderr}`;
+            };
+            expect(run('mysql'), 'Stryker must see the variable for mysql').toContain('STRYKER_SAW=1');
+            expect(run('sql'), 'Stryker must not see the variable for sql').toContain('STRYKER_SAW=unset');
+        } finally {
+            rmSync(fixture, { recursive: true, force: true });
+        }
+    });
+
+    it('npm run crap does not require Docker', () => {
+        expect(readRootScripts()['crap'] ?? '', 'scripts.crap must not set the variable').not.toContain(
+            requireDockerVariable,
+        );
+    });
+
+    it('crap:changed requires Docker only for a mysql src change', () => {
+        const mysql = runCrapChanged('mysql');
+        expect(mysql.status, `crap-changed must exit 0: ${mysql.output}`).toBe(0);
+        expect(mysql.output, 'a mysql src change must require Docker').toContain('COVERAGE_SAW=1');
+        expect(mysql.output, 'the report must still run').toContain('CRAP_REPORT_RAN');
+        const sql = runCrapChanged('sql');
+        expect(sql.status, `crap-changed must exit 0: ${sql.output}`).toBe(0);
+        expect(sql.output, 'a sql-only src change must not require Docker').toContain('COVERAGE_SAW=unset');
     });
 });
