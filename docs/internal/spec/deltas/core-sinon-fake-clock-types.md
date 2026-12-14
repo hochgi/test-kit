@@ -14,10 +14,17 @@ version or peer range moves. The one published type change: `SinonFakeTimers`'s
 `tickAsync` is declared `Promise<unknown>` instead of `Promise<void>`. That
 widens what `sinonFakeClock` accepts, so every call that compiled on 2.1.1 still
 compiles, and the call the docs describe (`sinonFakeClock(FakeTimers.install())`)
-starts compiling. The only code it can break reads `tickAsync` through a
-`SinonFakeTimers`-typed value *and* annotates the result as `Promise<void>`; the
-awaited value is now `unknown`. No runtime change: `sinonFakeClock` already works
-against real fake-timers clocks (checked on v11 and v15).
+starts compiling. What it can break: code that calls `tickAsync` through a
+`SinonFakeTimers`-typed value and lets the result flow into a `void` or
+`Promise<void>` slot. Examples: returning it from a `Promise<void>` function, a
+hand-written `Clock` whose `advance` is `(d) => t.tickAsync(d.milliseconds)`,
+assigning `t` to `{ tickAsync(ms: number): Promise<void> }`, or
+`const v: void = await t.tickAsync(1)`. Each fails with TS2322 on 2.1.2 (phase 4
+checked them with `tsc`). Patch is still the right call: on 2.1.1 no real
+fake-timers clock fit the type, so such a value could only be a hand-written
+stub or a cast, and the interface exists to accept real clocks. No runtime
+change: `sinonFakeClock` already works against real fake-timers clocks (checked
+on v11 and v15).
 
 **Why.** Every `@sinonjs/fake-timers` clock returns `Promise<number>` from
 `tickAsync`, and `Promise<number>` is not assignable to `Promise<void>`. So since
@@ -61,8 +68,9 @@ A hand-written stub that fit the 2.1.1 interface SHALL still fit it. An object
 without `now` or without `tickAsync` SHALL NOT be accepted.
 
 The doc comment on `SinonFakeTimers` SHALL say that it is the structural subset
-of a `@sinonjs/fake-timers` clock that `sinonFakeClock` needs, and that
-`tickAsync`'s result is not used.
+of a `@sinonjs/fake-timers` clock that `sinonFakeClock` accepts, that
+`sinonFakeClock` reads `now` and calls `tickAsync` (ignoring its result), and
+that `tick` is part of the type but is not called.
 
 Rung: source (`sinonFakeClock` in `packages/core/src/clock.ts` awaits
 `tickAsync` and ignores its value, and reads only `now` and `tickAsync`); the
@@ -220,7 +228,10 @@ Reviewed in phase 4; no test.
   stale comment ("The runtime and its DefinitelyTyped types move as a pair") goes
   with it.
 - `docs/api-surface.md` ("Clock" sketch) declares `SinonFakeTimers` as in the
-  first requirement, so the type `sinonFakeClock` takes is documented.
+  first requirement, so the type `sinonFakeClock` takes is documented. Its
+  "Behavior" bullet no longer says `sinonFakeClock` requires an *installed*
+  instance: it takes a clock from `install()` or from `createClock()`, as the
+  first requirement does.
 - `packages/core/package.json` and its `package-lock.json` workspace entry go to
   `2.1.2`.
 
@@ -235,7 +246,8 @@ n/a. One synchronous wrapper; no multi-party flow.
 | `tickAsync`'s declared result | `Promise<unknown>`: accepts `Promise<number>` (every fake-timers clock) and `Promise<void>` (2.1.1-style stubs) | Source: `sinonFakeClock` ignores the value. `Promise<number>` would reject `async tickAsync() {}` stubs; `Promise<number \| void>` gains nothing over `unknown` |
 | Keep `tick` in `SinonFakeTimers` | Kept, unchanged | Semver. `sinonFakeClock` never calls it, but removing a member from an exported interface breaks object literals annotated `SinonFakeTimers` that still set `tick` (excess-property error) and reads of `t.tick`. That is not a patch. Real clocks' `tick` already fits (`number` return to a `void` method) |
 | Type-test the published `.d.ts` | Type tests import `@hochgi/test-kit`, which resolves to `dist/index.d.ts` | Precedent: `packages/core/test/types/rig-attach.test-d.ts`. The defect is in what consumers compile against |
-| Make core's type tests compile | In scope; mechanism is the coder's | Task ("make sure the type test actually runs"). Without it the type scenario passes whether or not the fix is in |
+| Make core's type tests compile | In scope; landed in phase 2 as test configuration | Task ("make sure the type test actually runs"). Without it the type scenario passes whether or not the fix is in |
+| `vitest run --project core` no longer compiles `packages/core/src` | Accepted. Before, Vitest's typecheck ran `tsc` over the package tsconfig (`src/` only) and would have failed on a source type error. Now it compiles `test/types` against `dist`. `src` stays covered by `npm run typecheck` (`tsc --build`) in `npm run check` and CI | Phase 4 finding. Type-checking `src` was a side effect of the bug, not something the core project was set up to do |
 | `packages/mock`'s type test | Not in this change | Same gap (its `test/types` is not compiled either), but a separate package and a separate fix. Listed under Out of scope |
 | Runtime scenarios use `createClock()` except one | `createClock()` touches no globals; one scenario uses the documented `install()` with `toFake: ['setTimeout', 'Date']` and uninstalls in the test | Docs promise `install()`; limiting `toFake` keeps the install away from Vitest's own timers |
 | fake-timers-major Dependabot group | Removed, not reduced to one pattern | `.github/dependabot.yml` header: an ungrouped major already lands as its own PR |
@@ -252,6 +264,7 @@ changes").
 | --- | --- |
 | `packages/mock/test/types/checked-methods.test-d.ts` is not compiled either (same cause; the rest of branch `test/typecheck-test-types`) | A broken `CheckedMethods` type assertion still passes `npm test` until that lands |
 | A mechanical guard that each package with Vitest `typecheck` enabled actually compiles its `test/types` | If `typecheck.tsconfig` is dropped from core's `vite.config.ts`, the type tests go silent again. Recorded as a Known gap |
+| `docs/internal/tech-design.md` Vitest sketch (`typecheck: { enabled, include }`, around line 1497) | It shows the setup that compiled nothing and says type regressions fail CI. Still true of mock as it stands; fix it with the mock change |
 | Compiling `packages/core/test/unit` | Vitest strips types there, so `clock.test.ts` ran green against the 2.1.1 interface even though it does not compile under `tsc --strict` against 2.1.1. The type file is what proves the fix |
 | Testing against `@types/sinonjs__fake-timers` 8.x or fake-timers 11 types | Checked once by hand (they also fit `Promise<unknown>`); not repeated in CI, because the repo installs one version |
 | `sinonFakeClock` with fake-timers' `Date`-less clocks, `shouldAdvanceTime`, or `loopLimit` | Not this defect; the wrapper only reads `now` and calls `tickAsync` |

@@ -23,7 +23,8 @@ export interface ManualClock extends Clock {
 
 /**
  * The structural subset of a `@sinonjs/fake-timers` clock that
- * `sinonFakeClock` needs. `tickAsync`'s result is not used.
+ * `sinonFakeClock` accepts. It reads `now` and calls `tickAsync`, ignoring
+ * the result; `tick` is part of the type but is not called.
  */
 export interface SinonFakeTimers {
     readonly now: number;
