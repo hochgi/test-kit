@@ -27,6 +27,7 @@
  * the group functions below it, which share the suite state at module scope.
  */
 import { execSync } from 'node:child_process';
+import { createConnection, type Connection, type RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRig, type Rig } from '@hochgi/test-kit';
 import { createProbedMysqlAdapter, type ProbedMysqlAdapter } from '@hochgi/test-kit-mysql';
@@ -43,7 +44,7 @@ function dockerAvailable(): boolean {
 
 const hasDocker = dockerAvailable();
 
-/** One row of `SHOW SESSION STATUS`. */
+/** One row of `SHOW [SESSION | GLOBAL] STATUS`. */
 interface SessionStatusRow {
     readonly Variable_name: string;
     readonly Value: string;
@@ -143,23 +144,57 @@ function adapterRoundTrips(): void {
         expect(rows[0].email).toBe('alice@example.com');
     });
 
-    it('adapter.query() uses the text protocol, not the prepared protocol (M4)', async () => {
-        // SHOW TABLES is not preparable via mysql2's execute() on MySQL 8
-        // — it returns ER_UNSUPPORTED_PS. The text query() protocol handles
-        // it fine. This proves query() routes through appPool.query(), not
-        // appPool.execute().
-        const [rows] = await mysql.adapter.query<Array<{ [k: string]: unknown }>>("SHOW TABLES LIKE 'users'");
+    // M4: both protocols run every statement the tests send, so results alone
+    // cannot tell them apart. The server's COM_STMT_EXECUTE count can.
+    it('adapter.execute() uses the prepared protocol (M4)', async () => {
+        const preparedExecutions = await preparedExecutionsDuring(() =>
+            mysql.adapter.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['ExecuteTest', 'et@example.com']),
+        );
 
-        // The 'users' table should appear in the result.
-        expect(rows.length).toBeGreaterThanOrEqual(1);
-
-        // query() with placeholders also works (text protocol escapes them).
-        await mysql.adapter.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['QueryTest', 'qt@example.com']);
-        const [found] = await mysql.adapter.query<{ name: string }[]>('SELECT name FROM users WHERE email = ?', [
-            'qt@example.com',
-        ]);
-        expect(found[0].name).toBe('QueryTest');
+        // At least one, not exactly one: mysql2 caches prepared statements per
+        // connection, an earlier test prepares this INSERT, and the TRUNCATE in
+        // reset() makes the server re-prepare it on use, which counts the
+        // execution twice (and bumps Com_stmt_reprepare).
+        expect(preparedExecutions).toBeGreaterThan(0);
     });
+
+    it('adapter.query() uses the text protocol, placeholders included (M4)', async () => {
+        await mysql.seed('users', [{ name: 'QueryTest', email: 'qt@example.com' }]);
+
+        let found: unknown;
+        const preparedExecutions = await preparedExecutionsDuring(async () => {
+            [found] = await mysql.adapter.query('SELECT name FROM users WHERE email = ?', ['qt@example.com']);
+        });
+
+        expect(found).toEqual([{ name: 'QueryTest' }]);
+        expect(preparedExecutions).toBe(0);
+    });
+}
+
+/**
+ * How many prepared statements the server executed while `action` ran.
+ *
+ * Reads `Com_stmt_execute` server-wide (`GLOBAL`) on a connection of its own,
+ * on the text protocol. A session read through the adapter would depend on
+ * which pooled connection serves each statement, and would itself be routed
+ * by the code under test. The container serves only this file and its tests
+ * run one at a time, so no other client executes prepared statements during
+ * the window.
+ */
+async function preparedExecutionsDuring(action: () => Promise<unknown>): Promise<number> {
+    const observer = await createConnection({ uri: mysql.container.connectionUri, allowPublicKeyRetrieval: true });
+    try {
+        const before = await globalStatementExecutions(observer);
+        await action();
+        return (await globalStatementExecutions(observer)) - before;
+    } finally {
+        await observer.end();
+    }
+}
+
+async function globalStatementExecutions(observer: Connection): Promise<number> {
+    const [rows] = await observer.query<RowDataPacket[]>("SHOW GLOBAL STATUS LIKE 'Com_stmt_execute'");
+    return Number((rows as SessionStatusRow[])[0].Value);
 }
 
 /** The probe records, narrows, rejects and parks application statements. */
