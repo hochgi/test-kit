@@ -28,6 +28,9 @@ fi
 concurrency=4
 if [ "$pkg" = mysql ]; then
   concurrency=1
+  # Without Docker the mysql integration suites skip and Stryker scores every
+  # mutant against no tests. Make an unreachable Docker fail the dry run.
+  export TEST_KIT_REQUIRE_DOCKER=1
 fi
 
 stryker_bin="$ROOT/node_modules/.bin/stryker"

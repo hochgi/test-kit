@@ -39,8 +39,11 @@ Vitest config. `packages/core` and `packages/mock` additionally typecheck
 `test/types/**/*.ts`.
 
 The one package that needs Docker is `packages/mysql`, and it degrades rather than
-fails: it shells `docker info` once and wraps the suite in
-`describe.skipIf(!hasDocker)`. Keep that shape if you add to it.
+fails: each integration file imports `hasDocker` from
+`packages/mysql/test/integration/docker.ts` and wraps its suite in
+`describe.skipIf(!hasDocker)`. Keep that shape if you add to it, and import that
+probe rather than writing another: it is what turns the skip into a failure
+when the mutation and CRAP scripts set `TEST_KIT_REQUIRE_DOCKER=1`.
 
 ## Import by package name
 

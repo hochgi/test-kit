@@ -3,7 +3,7 @@
  * `allowPublicKeyRetrieval` is off by default (delta mysql2-326-key-retrieval).
  *
  * Uses a real MySQL 8 Testcontainer (requires Docker). The suite is skipped
- * via `describe.skipIf` when Docker is not reachable.
+ * via `describe.skipIf` when Docker is not reachable (see `./docker.ts`).
  *
  * This file owns its rig and its container. The server caches a user's hash
  * after one full `caching_sha2_password` authentication, and the bootstrap
@@ -13,23 +13,11 @@
  * an application pool that has never connected, then `FLUSH PRIVILEGES`:
  * no test here may send a statement through `adapter` before that scenario.
  */
-import { execSync } from 'node:child_process';
 import { createConnection } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRig, type Rig } from '@hochgi/test-kit';
 import { createProbedMysqlAdapter, type ProbedMysqlAdapter } from '@hochgi/test-kit-mysql';
-
-// Evaluate Docker availability once at module load for describe.skipIf.
-function dockerAvailable(): boolean {
-    try {
-        execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-const hasDocker = dockerAvailable();
+import { hasDocker } from './docker.js';
 
 /** Testcontainers' `MySqlContainer` default root password; the adapter never sets one. */
 const TESTCONTAINERS_ROOT_PASSWORD = 'test';
