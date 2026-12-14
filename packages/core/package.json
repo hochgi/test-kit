@@ -68,7 +68,7 @@
     "vite": "^6.4.6",
     "vite-plugin-dts": "^4.0.0",
     "vitest": "^5.1.2",
-    "@sinonjs/fake-timers": "^11.0.0",
-    "@types/sinonjs__fake-timers": "^8.1.5"
+    "@sinonjs/fake-timers": "^15.5.0",
+    "@types/sinonjs__fake-timers": "^15.0.1"
   }
 }
