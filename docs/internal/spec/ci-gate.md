@@ -20,6 +20,10 @@ step of `npm run check`. Phase 5 runs `test:mutation:changed` and
 RD-24255 collapsed the per-package runner's three `--mutate` flags into
 one comma-joined glob; the repeated flag had made every package
 instrument zero mutants.
+hochgi/test-kit#48 made mutation and CRAP runs keep the timeouts their
+scoped packages declare, gave the PGlite-backed packages their own, and made
+scoring mysql require Docker. Folded from
+`docs/internal/archive/2026-12-14-mutation-config-timeouts/delta.md`.
 
 When the repository went public, CircleCI (path-filtered per-package
 `vn-ci` workflows, auto-publish to GitHub Packages on merge, main-only
@@ -290,6 +294,91 @@ Root `package.json` SHALL define `test:mutation` and
 - **THEN** it defines `test:mutation` and `test:mutation:changed`, and
   `scripts.check` equals
   `npm run format:check && npm run lint && npm run typecheck && npm run build && npm test`
+
+### Requirement: The mutation config keeps the scoped packages' declared timeouts
+`vitest.mutation.config.ts` SHALL set `test.testTimeout` and
+`test.hookTimeout` to the longest value that any package in the run's scope
+declares for that option in its own `packages/<dir>/vite.config.ts`. The scope
+is the set of packages whose tests the include collects: `<name>` when
+`.stryker-package` contains `<name>`, every package except `mysql` when it
+contains `core`, and every package when `.stryker-package` is absent. When no
+scoped package declares an option, the config SHALL leave that option unset,
+so Vitest's default applies.
+
+#### Scenario: a mysql mutation run keeps mysql's timeouts
+- **WHEN** `.stryker-package` contains `mysql` and the mutation Vite config is
+  loaded
+- **THEN** its `test.testTimeout` and `test.hookTimeout` equal the values
+  `packages/mysql/vite.config.ts` declares
+
+#### Scenario: the CRAP run takes the longest of every package's timeouts
+- **WHEN** `.stryker-package` is absent and the mutation Vite config is loaded
+- **THEN** its `test.testTimeout` and `test.hookTimeout` equal the longest
+  value any `packages/*/vite.config.ts` declares for that option
+
+#### Scenario: a core mutation run does not take mysql's timeouts
+- **WHEN** `.stryker-package` contains `core` and the mutation Vite config is
+  loaded
+- **THEN** its `test.testTimeout` and `test.hookTimeout` equal the longest
+  value any package other than `mysql` declares for that option
+
+#### Scenario: a package that declares no timeouts runs on Vitest's defaults
+- **WHEN** `.stryker-package` contains `mock` and the mutation Vite config is
+  loaded
+- **THEN** its `test.testTimeout` and `test.hookTimeout` are unset
+
+### Requirement: PGlite-backed packages declare their own timeouts
+The `vite.config.ts` of `pglite-driver`, `pg-kysely`, `pg-knex`,
+`pg-sequelize` and `pg-drizzle` SHALL each declare `test.testTimeout` and
+`test.hookTimeout` of at least 60 000 ms. Their tests boot PGlite (Postgres
+compiled to WASM) inside tests and hooks.
+
+#### Scenario: every PGlite-backed package declares at least 60 s
+- **WHEN** each of those five configs is loaded
+- **THEN** its `test.testTimeout` and `test.hookTimeout` are each at least
+  60 000
+
+### Requirement: Scoring mysql requires Docker
+Both `packages/mysql/test/integration` test files SHALL decide whether Docker
+is reachable by running `docker info`. When it fails and the environment variable
+`TEST_KIT_REQUIRE_DOCKER` is `1`, loading either file SHALL fail with an
+error that names `TEST_KIT_REQUIRE_DOCKER`. When the variable is unset, an
+unreachable Docker SHALL skip both suites, as today.
+
+`scripts/mutation-package.sh` SHALL set `TEST_KIT_REQUIRE_DOCKER=1` for
+Stryker when the package is `mysql`, and SHALL NOT set it for any other
+package. `scripts/crap-changed.sh` SHALL set it for the coverage run when a
+changed production file is under `packages/mysql/src/`, and SHALL NOT set it
+otherwise. `npm run crap` SHALL NOT set it: it
+scores every package, so requiring Docker would block it on a machine without
+Docker for work that never touched mysql.
+
+#### Scenario: required but unreachable Docker fails the mysql run
+- **WHEN** the mysql integration tests run under the mutation Vite config with
+  `TEST_KIT_REQUIRE_DOCKER=1` and a `docker` on `PATH` that exits non-zero
+- **THEN** Vitest exits non-zero, and both files fail to load with an error
+  that names `TEST_KIT_REQUIRE_DOCKER`
+
+#### Scenario: unreachable Docker without the variable still skips
+- **WHEN** the same run has `TEST_KIT_REQUIRE_DOCKER` unset
+- **THEN** Vitest exits 0 and reports the suites' tests as skipped
+
+#### Scenario: mysql mutation requires Docker, other packages do not
+- **WHEN** `scripts/mutation-package.sh` runs with a stub Stryker, once for
+  `mysql` and once for another package
+- **THEN** Stryker sees `TEST_KIT_REQUIRE_DOCKER=1` for `mysql` and does not
+  see it set for the other package
+
+#### Scenario: npm run crap does not require Docker
+- **WHEN** root `package.json` `scripts.crap` is read
+- **THEN** it does not name `TEST_KIT_REQUIRE_DOCKER`
+
+#### Scenario: crap:changed requires Docker only for a mysql src change
+- **WHEN** `scripts/crap-changed.sh` runs with stub `npx` and stub
+  `crap-report.js`, once on a tree whose changed src includes
+  `packages/mysql/src/` and once on a tree whose changed src does not
+- **THEN** the coverage run sees `TEST_KIT_REQUIRE_DOCKER=1` in the first
+  case and does not see it set in the second
 
 ### Requirement: A zero-mutant Stryker success is a failure
 The per-package mutation runner SHALL exit non-zero when Stryker
@@ -624,6 +713,15 @@ sequenceDiagram
 | `coverage.include: ['packages/*/src/**/*.ts']` in the mutation config | Vitest 4 removed `coverage.all`; without an include, untested src files dropped out of `coverage-final.json` and the full `npm run crap` report stopped flagging them | Source (`crap-report.js` scores every coverage key) + Vitest 3 precedent |
 | `changed-src.sh` prefers `origin/main` then `main`; pathspec `packages/*/src` | Ticket named those two bugs | Ticket |
 | One comma-joined `--mutate`, not three `--mutate` flags | Stryker 10 parses `--mutate` with a comma splitter and keeps only the last occurrence, so three flags collapsed to the bare `!*.d.ts` negation and every package instrumented 0 mutants | Measurement (RD-24255): shipped runner on `sql` went from `Instrumented 0 source file(s) with 0 mutant(s)` (exit 1) to `Instrumented 3 source file(s) with 49 mutant(s)`, 15 killed; `--mutate "packages/sql/src/**/*.ts,!packages/sql/src/**/factory.ts"` instrumented 2 files, so a negation inside the comma list is still honoured |
+| Per-project timeouts via `test.projects` in the mutation config | Not done. This capability forbids `test.projects` there (stryker-js#6192); one flat project takes the longest timeout its scoped packages declare instead | Source (the stryker-js#6192 row under Out of scope) |
+| Read each package's timeouts from its own `vite.config.ts` rather than hard-code 120 s in the mutation config | The package config stays the one place a package's timeouts live, and a mock or core mutation run does not wait 120 s on every hung mutant | Source (`packages/mysql/vite.config.ts`) + measurement: loading all 14 package configs takes about 0.3 s |
+| PGlite timeouts live in each PGlite package's `vite.config.ts`, not as a floor in the mutation config | `npm test` boots the same PGlite and is just as exposed under load | Source (the tests boot PGlite inside tests and hooks) |
+| PGlite timeout is 60 s | The slowest PGlite test took 17 s in a CRAP run throttled to background QoS (`taskpolicy -b`), against 3.4 s on an idle machine; 30 s left under 2× headroom. A genuinely hung PGlite test now fails after 60 s instead of 5 s | Measurement: under the same throttle the old config failed all 15 PGlite files (14 `Test timed out in 5000ms`, 9 `Hook timed out in 10000ms`) and the new one passed 58 of 58 files |
+| Docker requirement is an opt-in variable the scripts set, not a default | `npm test` must still pass on a machine without Docker | Source (mysql test headers: "skipped via `describe.skipIf` when Docker is not reachable") |
+| Core mutation runs take the PGlite packages' 60 s | A core run executes every in-process package's tests, PGlite ones included, so it needs their allowance. A core mutant that hangs an awaited promise now fails after up to 60 s instead of 5 s (Stryker's own per-mutant timeout, `timeoutMS` 60 s plus 1.5× the covering tests' time, is the same order) | Source (`mutationTestGlobs`, `stryker.config.mjs`) |
+| `test:mutation:changed` stops at mysql when Docker is unreachable | `mutation-incremental.sh` already runs each package under `set -e` and stops at the first runner that fails, so the packages after mysql are not mutated. A run that silently scored mysql against no tests was worse | Source (`scripts/mutation-incremental.sh`) |
+| One probe module, `packages/mysql/test/integration/docker.ts`, shared by both files | The two files carried copies of the same probe; the variable and the timeout now live in one place | Source |
+| Probe allows 30 s instead of 5 s | A loaded Docker Desktop can take more than 5 s; an unreachable daemon or a missing binary fails fast anyway, so only a hung daemon pays the longer wait | Measurement (`docker info` ≈ 0.1 s idle) |
 
 ## Out of scope (deferred)
 
@@ -639,6 +737,8 @@ sequenceDiagram
 | Mutating `examples/grpc-client` or `pglite-driver` (no tests) | Those trees are not scored |
 | Killing the genuine `duration.ts` `<` vs `<=` survivors | Score is not 100%; the skill says hand-apply survivors |
 | Fixing open stryker-js#6192 | Single-project mutation config avoids the reported projects repro; survivors are still hand-checked |
+| Requiring Docker in `npm run crap` | The whole-repo report still scores mysql `src` as uncovered on a machine without Docker |
+| A timeout multiplier for instrumented runs | A package whose tests pass close to their own timeout under `npm test` can still time out under Stryker or istanbul; raise that package's own timeout |
 
 ## Acceptance mapping
 
@@ -666,3 +766,12 @@ sequenceDiagram
 22. Mysql mutation include is `packages/mysql/test/**/*.test.ts` and that glob is not excluded; core mutation still excludes mysql tests.
 23. `scripts/mutation-package.sh` passes `--mutate` exactly once with the comma-joined `*.ts` / `*.tsx` / `!*.d.ts` globs, and running the shipped runner end to end against `sql` exits 0 with more than 0 mutants and more than 0 killed.
 24. A mutation-config istanbul coverage run of `duration.test.ts` alone has a `packages/sql/src/factory.ts` key with every statement hit count 0.
+25. Loading `vitest.mutation.config.ts` with `.stryker-package` = `mysql` gives the `testTimeout` and `hookTimeout` that `packages/mysql/vite.config.ts` declares.
+26. With `.stryker-package` absent, both equal the longest value any `packages/*/vite.config.ts` declares.
+27. With `.stryker-package` = `core`, both equal the longest that any package other than `mysql` declares.
+28. With `.stryker-package` = `mock`, both are unset.
+29. The five PGlite-backed packages' configs each declare both at 60 000 or more.
+30. A mysql integration run under the mutation config, with a failing `docker` on `PATH`, exits non-zero with both files failing to load on an error naming `TEST_KIT_REQUIRE_DOCKER` when that variable is `1`, and exits 0 with every test skipped when it is unset.
+31. `scripts/mutation-package.sh` hands Stryker `TEST_KIT_REQUIRE_DOCKER=1` for `mysql` only.
+32. `scripts/crap-changed.sh` hands the coverage run `TEST_KIT_REQUIRE_DOCKER=1` only when the changed src includes `packages/mysql/src/`.
+33. Root `scripts.crap` does not name `TEST_KIT_REQUIRE_DOCKER`.
