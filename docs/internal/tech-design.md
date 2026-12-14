@@ -1705,7 +1705,7 @@ Root scripts:
     "vite-plugin-dts": "^4.0.0",
     "vitest": "^5.0.0",
     "expect-type": "^1.1.0",
-    "@sinonjs/fake-timers": "^11.0.0",
+    "@sinonjs/fake-timers": "^15.0.0",
     "typescript": "^5.8.0",
     "eslint": "^8.57.0",
     "prettier": "^3.4.0",
