@@ -231,7 +231,10 @@ Reviewed in phase 4; no test.
   first requirement, so the type `sinonFakeClock` takes is documented. Its
   "Behavior" bullet no longer says `sinonFakeClock` requires an *installed*
   instance: it takes a clock from `install()` or from `createClock()`, as the
-  first requirement does.
+  first requirement does. `docs/concepts.md` ("Built-in clock implementations")
+  and `packages/mock/README.md` ("Working with fake timers") say the same; the
+  mock README change ships with the next mock release, with no mock version
+  bump (GH-35 precedent for a sibling README).
 - `packages/core/package.json` and its `package-lock.json` workspace entry go to
   `2.1.2`.
 

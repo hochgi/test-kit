@@ -102,23 +102,26 @@ describe('sinonFakeClock', () => {
     it('the documented install() call drives a rig', async () => {
         const realSetTimeout = globalThis.setTimeout;
         const timers = FakeTimers.install({ now: 0, toFake: ['setTimeout', 'Date'] });
-        const rig = createRig({ clock: sinonFakeClock(timers) });
         try {
-            const fakeSetTimeout = globalThis.setTimeout;
-            expect(fakeSetTimeout).not.toBe(realSetTimeout);
-            const cb = vi.fn<() => void>();
-            setTimeout(cb, 100);
+            const rig = createRig({ clock: sinonFakeClock(timers) });
+            try {
+                const fakeSetTimeout = globalThis.setTimeout;
+                expect(fakeSetTimeout).not.toBe(realSetTimeout);
+                const cb = vi.fn<() => void>();
+                setTimeout(cb, 100);
 
-            await rig.clock.advance(milliseconds(100));
-            expect(cb).toHaveBeenCalledTimes(1);
-            expect(rig.clock.now()).toBe(100);
-            expect(Date.now()).toBe(100);
-            expect(globalThis.setTimeout, 'advance() must not uninstall the timers').toBe(fakeSetTimeout);
+                await rig.clock.advance(milliseconds(100));
+                expect(cb).toHaveBeenCalledTimes(1);
+                expect(rig.clock.now()).toBe(100);
+                expect(Date.now()).toBe(100);
+                expect(globalThis.setTimeout, 'advance() must not uninstall the timers').toBe(fakeSetTimeout);
 
-            await rig.close();
-            expect(globalThis.setTimeout, 'rig.close() must not uninstall the timers').toBe(fakeSetTimeout);
+                await rig.close();
+                expect(globalThis.setTimeout, 'rig.close() must not uninstall the timers').toBe(fakeSetTimeout);
+            } finally {
+                await rig.close();
+            }
         } finally {
-            await rig.close();
             timers.uninstall();
         }
     });
