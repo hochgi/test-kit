@@ -11,7 +11,6 @@ import {
 } from '@hochgi/test-kit';
 import type { S3Client } from '@aws-sdk/client-s3';
 import type { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import type { RequestPresigningArguments } from '@aws-sdk/types';
 import type {
     PresignCall,
     PresignerAdapter,
@@ -30,6 +29,7 @@ export interface CreateProbedPresignerAdapterOptions {
 export type ProbedPresignerAdapter = ProbedAdapterWithLifecycle<PresignerAdapter, PresignerProbe>;
 
 type SignUrlCommand = Parameters<PresignerAdapter['signUrl']>[1];
+type SignUrlOptions = Parameters<PresignerAdapter['signUrl']>[2];
 
 export function createProbedPresignerAdapter(options: CreateProbedPresignerAdapterOptions): ProbedPresignerAdapter {
     const root: ProbeRoot<PresignCall, PresignPendingCall> = createProbeRoot<PresignCall, PresignPendingCall>({
@@ -58,11 +58,7 @@ export function createProbedPresignerAdapter(options: CreateProbedPresignerAdapt
     // loads the optional peer `@aws-sdk/s3-request-presigner` and hands the
     // recorded client, the original command and the options to its
     // `getSignedUrl` verbatim, so signing and header hoisting are the SDK's.
-    const signUrl = ((
-        client: S3Client,
-        command: SignUrlCommand,
-        optsArg?: RequestPresigningArguments,
-    ): Promise<string> => {
+    const signUrl = ((client: S3Client, command: SignUrlCommand, optsArg?: SignUrlOptions): Promise<string> => {
         const commandName = (command as { constructor?: { name?: string } }).constructor?.name ?? 'UnknownCommand';
         const call: PresignCall = {
             commandName,
