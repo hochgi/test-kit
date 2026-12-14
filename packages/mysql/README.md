@@ -31,6 +31,9 @@ npm install --save-dev @hochgi/test-kit @hochgi/test-kit-mysql
 # peer: mysql2 (consumer provides its own version)
 ```
 
+The peer `mysql2` may be any 3.x release from 3.0.0, including 3.26.0 and
+later.
+
 ## Quick start
 
 ```typescript
@@ -100,6 +103,11 @@ const {
   MySQL.
 - `container: MysqlContainerInfo` — `{ host, port, database, username,
   password, connectionUri }` for diagnostics or alternate connections.
+  `connectionUri` carries no connection options. A connection you build
+  from it with mysql2 3.26 or later must pass
+  `allowPublicKeyRetrieval: true`, as the adapter's own pools do: without
+  TLS, MySQL 8's `caching_sha2_password` needs the server's public key,
+  and mysql2 3.26 stopped fetching it by default.
 - `seed(table, rows)` — batch-insert rows via the maintenance pool,
   bypassing the probe.
 - `reset()` — truncates all user tables (with `FOREIGN_KEY_CHECKS = 0`)

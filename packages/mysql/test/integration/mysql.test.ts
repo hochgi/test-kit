@@ -15,6 +15,16 @@
  *  3. reset() truncates user tables and re-runs bootstrap.
  *  4. seed() inserts rows via the maintenance pool (bypassing the probe).
  *  5. The probe sees every application query with sql + parameters.
+ *
+ * Delta mysql2-326-key-retrieval (authenticate on mysql2 3.26+): scenarios
+ * "construction succeeds against a cold authentication cache" and
+ * "connectionUri carries no added options" run on this suite's adapter, plus
+ * the requirement's "the connection SHALL stay non-TLS" clause. The emptied-
+ * cache and no-warning scenarios need an adapter of their own and live in
+ * key-retrieval.test.ts.
+ *
+ * The describe owns the container and the hooks; its tests are registered by
+ * the group functions below it, which share the suite state at module scope.
  */
 import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -33,11 +43,22 @@ function dockerAvailable(): boolean {
 
 const hasDocker = dockerAvailable();
 
-// eslint-disable-next-line max-lines-per-function -- existing test suite over the published budget; extract on next touch
-describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
-    let rig: Rig;
-    let mysql: ProbedMysqlAdapter;
+/** One row of `SHOW SESSION STATUS`. */
+interface SessionStatusRow {
+    readonly Variable_name: string;
+    readonly Value: string;
+}
 
+/** `Ssl_cipher` is the empty string on a session that did not negotiate TLS. */
+const SSL_CIPHER_STATUS = "SHOW SESSION STATUS LIKE 'Ssl_cipher'";
+
+// Suite state, shared by the describe's hooks and the test groups it registers.
+let rig: Rig;
+let mysql: ProbedMysqlAdapter;
+// The maintenance pool's session status, read by every bootstrap run.
+let maintenanceSslCipher: ReadonlyArray<SessionStatusRow> | undefined;
+
+describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
     // Start ONE container for the whole suite.
     beforeAll(async () => {
         rig = createRig();
@@ -52,6 +73,7 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
                             email VARCHAR(255) NOT NULL
                         )`,
                     );
+                    [maintenanceSslCipher] = await maintenance.query<SessionStatusRow[]>(SSL_CIPHER_STATUS);
                 },
             }),
         );
@@ -66,6 +88,45 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
         await rig.reset();
     });
 
+    keyRetrievalOnTheSharedAdapter();
+    adapterRoundTrips();
+    probeControl();
+    maintenanceAndLifecycle();
+});
+
+/** Delta mysql2-326-key-retrieval scenarios that run on the shared adapter. */
+function keyRetrievalOnTheSharedAdapter(): void {
+    // The container is fresh, so the bootstrap's first maintenance connection
+    // needs a full caching_sha2_password authentication (no cached hash yet).
+    it('construction succeeds against a cold authentication cache', async () => {
+        const [tables] = await mysql.adapter.query<Array<Record<string, unknown>>>("SHOW TABLES LIKE 'users'");
+        expect(tables).toHaveLength(1);
+
+        const [rows] = await mysql.adapter.query<{ u: string }[]>('SELECT CURRENT_USER() AS u');
+        expect(rows).toEqual([{ u: 'testuser@%' }]);
+    });
+
+    it('connectionUri carries no added options', () => {
+        const uri = new URL(mysql.container.connectionUri);
+
+        expect(uri.protocol).toBe('mysql:');
+        expect(uri.search).toBe('');
+        expect(uri.username).toBe(mysql.container.username);
+        expect(Number(uri.port)).toBe(mysql.container.port);
+    });
+
+    // Requirement clause "The connection SHALL stay non-TLS": TLS would also
+    // authenticate on mysql:8.0, so the scenarios above cannot tell it apart.
+    it('both pools connect without TLS', async () => {
+        const [application] = await mysql.adapter.query<SessionStatusRow[]>(SSL_CIPHER_STATUS);
+
+        expect(application).toEqual([{ Variable_name: 'Ssl_cipher', Value: '' }]);
+        expect(maintenanceSslCipher).toEqual([{ Variable_name: 'Ssl_cipher', Value: '' }]);
+    });
+}
+
+/** Statements round-trip through the probed adapter on both mysql2 protocols. */
+function adapterRoundTrips(): void {
     it('round-trips INSERT → SELECT through a real MySQL 8 container', async () => {
         await mysql.adapter.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['Alice', 'alice@example.com']);
 
@@ -82,6 +143,27 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
         expect(rows[0].email).toBe('alice@example.com');
     });
 
+    it('adapter.query() uses the text protocol, not the prepared protocol (M4)', async () => {
+        // SHOW TABLES is not preparable via mysql2's execute() on MySQL 8
+        // — it returns ER_UNSUPPORTED_PS. The text query() protocol handles
+        // it fine. This proves query() routes through appPool.query(), not
+        // appPool.execute().
+        const [rows] = await mysql.adapter.query<Array<{ [k: string]: unknown }>>("SHOW TABLES LIKE 'users'");
+
+        // The 'users' table should appear in the result.
+        expect(rows.length).toBeGreaterThanOrEqual(1);
+
+        // query() with placeholders also works (text protocol escapes them).
+        await mysql.adapter.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['QueryTest', 'qt@example.com']);
+        const [found] = await mysql.adapter.query<{ name: string }[]>('SELECT name FROM users WHERE email = ?', [
+            'qt@example.com',
+        ]);
+        expect(found[0].name).toBe('QueryTest');
+    });
+}
+
+/** The probe records, narrows, rejects and parks application statements. */
+function probeControl(): void {
     it('probe sees every application query with sql and parameters', async () => {
         await mysql.adapter.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['Bob', 'bob@example.com']);
         await mysql.adapter.query('SELECT * FROM users');
@@ -101,15 +183,6 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
 
         const selects = mysql.probe.sql(/SELECT/);
         expect(selects.calls).toHaveLength(1);
-    });
-
-    it('seed() rejects heterogeneous row shapes instead of silently dropping fields', async () => {
-        await expect(
-            mysql.seed('users', [
-                { name: 'Dave', email: 'dave@example.com' },
-                { name: 'Erin' }, // missing `email` — different shape
-            ]),
-        ).rejects.toThrow(/every row must have the same columns/);
     });
 
     it('probe reject simulates a DB error', async () => {
@@ -148,6 +221,18 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
         const [rows] = await mysql.adapter.query<{ name: string }[]>('SELECT name FROM users');
         expect(rows.map((r) => r.name)).toEqual(['Eve']);
     });
+}
+
+/** seed(), reset() and container metadata. */
+function maintenanceAndLifecycle(): void {
+    it('seed() rejects heterogeneous row shapes instead of silently dropping fields', async () => {
+        await expect(
+            mysql.seed('users', [
+                { name: 'Dave', email: 'dave@example.com' },
+                { name: 'Erin' }, // missing `email` — different shape
+            ]),
+        ).rejects.toThrow(/every row must have the same columns/);
+    });
 
     it('seed() inserts rows via the maintenance pool (bypassing the probe)', async () => {
         await mysql.seed('users', [
@@ -179,24 +264,7 @@ describe.skipIf(!hasDocker)('createProbedMysqlAdapter', () => {
         expect(mysql.container.port).toBeGreaterThan(0);
         expect(mysql.container.database).toBe('testdb');
         expect(mysql.container.username).toBe('testuser');
+        expect(mysql.container.password).toBe('testpass');
         expect(mysql.container.connectionUri).toContain('mysql://');
     });
-
-    it('adapter.query() uses the text protocol, not the prepared protocol (M4)', async () => {
-        // SHOW TABLES is not preparable via mysql2's execute() on MySQL 8
-        // — it returns ER_UNSUPPORTED_PS. The text query() protocol handles
-        // it fine. This proves query() routes through appPool.query(), not
-        // appPool.execute().
-        const [rows] = await mysql.adapter.query<Array<{ [k: string]: unknown }>>("SHOW TABLES LIKE 'users'");
-
-        // The 'users' table should appear in the result.
-        expect(rows.length).toBeGreaterThanOrEqual(1);
-
-        // query() with placeholders also works (text protocol escapes them).
-        await mysql.adapter.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['QueryTest', 'qt@example.com']);
-        const [found] = await mysql.adapter.query<{ name: string }[]>('SELECT name FROM users WHERE email = ?', [
-            'qt@example.com',
-        ]);
-        expect(found[0].name).toBe('QueryTest');
-    });
-});
+}

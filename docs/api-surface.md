@@ -1941,7 +1941,10 @@ Behavior:
 
 - The factory starts a MySQL 8 Testcontainer, creates two `mysql2/promise`
   pools (application + maintenance), and wires the `SqlDriver` through
-  `createProbedSqlAdapter` from `@hochgi/test-kit-sql`.
+  `createProbedSqlAdapter` from `@hochgi/test-kit-sql`. Both pools connect
+  without TLS and set `allowPublicKeyRetrieval: true` when the installed
+  mysql2 recognises the option (3.26.0+, where it is off by default); on
+  3.0–3.25, which retrieve the server's key anyway, it is not passed.
 - The application pool routes `execute` / `query` through the probe; the
   maintenance pool bypasses it for `bootstrap`, `seed`, and `reset`.
 - The probe surface is `QueryProbe` (same as pg-kysely / pg-knex /
