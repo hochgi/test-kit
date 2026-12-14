@@ -30,9 +30,9 @@
   },
   "devDependencies": {
     "@aws-sdk/client-sqs": "^3.1188.0",
-    "@nestjs/common": "^11.1.19",
-    "@nestjs/core": "^11.1.19",
-    "@nestjs/testing": "^11.1.19",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/testing": "^12.6.3",
     "@sinonjs/fake-timers": "^11.0.0",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
