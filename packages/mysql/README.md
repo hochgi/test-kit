@@ -96,7 +96,7 @@ const {
   promise `Pool` surface. `execute` uses the **prepared/binary protocol**
   (mysql2 `pool.execute`); `query` uses the **text protocol** (mysql2
   `pool.query`). Both route through the probe. Use `query()` for
-  statements that can't be prepared (e.g. `SHOW TABLES`).
+  statements MySQL refuses to prepare (`ER_UNSUPPORTED_PS`).
 - `probe: QueryProbe` — `.calls`, `.sql(match)`, `.expect.*`, `.drain()`.
   Same probe surface as `@hochgi/test-kit-pg-kysely`. Default rule is
   `always().forward()` so queries run transparently against the real

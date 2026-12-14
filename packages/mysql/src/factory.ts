@@ -188,8 +188,8 @@ function createMysqlSqlDriver(
             const protocol = (call as MysqlQueryCall).protocol ?? 'execute';
             return getRoot().recordCall(call, async () => {
                 if (protocol === 'query') {
-                    // Text protocol (mysql2 `query`): supports statements that
-                    // can't be prepared (e.g. multi-statements, some DDL).
+                    // Text protocol (mysql2 `query`): also runs statements
+                    // MySQL refuses to prepare (ER_UNSUPPORTED_PS).
                     const [result, fields] = await appPool.query(call.sql, call.parameters as unknown[] as never);
                     return [result, fields];
                 }

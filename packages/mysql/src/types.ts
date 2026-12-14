@@ -19,7 +19,7 @@ export interface MysqlAdapter {
 
     /**
      * Execute a text query via mysql2's text protocol (`pool.query`).
-     * Supports statements that can't be prepared (e.g. `SHOW TABLES`).
+     * Supports statements MySQL refuses to prepare (`ER_UNSUPPORTED_PS`).
      * Routes through the probe.
      */
     query<T = unknown>(sql: string, params?: ReadonlyArray<unknown>): Promise<[T, unknown[]]>;
