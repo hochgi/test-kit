@@ -29,7 +29,7 @@
     "underscore": "^1.13.8"
   },
   "devDependencies": {
-    "@aws-sdk/client-sqs": "^3.1188.0",
+    "@aws-sdk/client-sqs": "^3.1189.0",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/testing": "^12.6.3",
