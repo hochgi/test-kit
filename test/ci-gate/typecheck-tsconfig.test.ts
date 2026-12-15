@@ -14,6 +14,7 @@ const repoRoot = path.join(fileURLToPath(new URL('.', import.meta.url)), '..', '
  * Vitest's 5 s default does not hold under a parallel `npm test`.
  */
 const configLoadTimeout = 60_000;
+const configLoadOptions = { timeout: configLoadTimeout };
 
 /** The `test.projects` entry the fixture scenarios report their project as. */
 const fixtureEntry = 'packages/fixture';
@@ -30,7 +31,7 @@ const srcBuildConfig: Readonly<Record<string, string>> = {
     'src/index.ts': 'export const value = 1;\n',
 };
 
-/** The fixture's `test.typecheck`; written as JSON, so the config has no imports. */
+/** A fixture config's `test.typecheck`; written as JSON, so the config has no imports. */
 interface FixtureTypecheck {
     enabled?: boolean;
     include?: string[];
@@ -38,11 +39,14 @@ interface FixtureTypecheck {
     tsconfig?: string;
 }
 
-interface FixtureProject {
-    typecheck: FixtureTypecheck;
+/**
+ * A fixture project: `files`, plus either one `vite.config.ts` with `typecheck`, or `configFiles`, the
+ * `test.typecheck` of each config file by name (`undefined` writes a config that sets no typecheck).
+ */
+type FixtureProject = {
     /** Contents by path relative to the project directory. */
     files: Readonly<Record<string, string>>;
-}
+} & ({ typecheck: FixtureTypecheck } | { configFiles: Readonly<Record<string, FixtureTypecheck | undefined>> });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -61,10 +65,11 @@ async function checkFixture(project: FixtureProject): Promise<Rejection | undefi
     // os.tmpdir() can sit behind a symlink (/var -> /private/var on macOS); hand the check the real path.
     const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'typecheck-tsconfig-')));
     fixtureDirs.push(dir);
-    const files: Record<string, string> = {
-        'vite.config.ts': `export default ${JSON.stringify({ test: { typecheck: project.typecheck } })};\n`,
-        ...project.files,
-    };
+    const configFiles = 'configFiles' in project ? project.configFiles : { 'vite.config.ts': project.typecheck };
+    const files: Record<string, string> = { ...project.files };
+    for (const [name, typecheck] of Object.entries(configFiles)) {
+        files[name] = `export default ${JSON.stringify({ test: { typecheck } })};\n`;
+    }
     for (const [relative, contents] of Object.entries(files)) {
         const abs = path.join(dir, relative);
         mkdirSync(path.dirname(abs), { recursive: true });
@@ -111,7 +116,7 @@ async function rootProjectEntries(): Promise<string[]> {
     return entries.filter((entry): entry is string => typeof entry === 'string');
 }
 
-describe('Every Vitest typecheck project compiles its type tests', { timeout: configLoadTimeout }, () => {
+describe('Every Vitest typecheck project compiles its type tests: the configs checked', configLoadOptions, () => {
     it('every typecheck project in the repository compiles its type tests', async () => {
         const [listed, report] = await Promise.all([rootProjectEntries(), checkWorkspaceTypecheckProjects(repoRoot)]);
         expect(report.entries, 'every root test.projects entry must be loaded and checked').toEqual(listed);
@@ -119,6 +124,21 @@ describe('Every Vitest typecheck project compiles its type tests', { timeout: co
         expect(report.typecheckEntries.length, 'at least one project must enable typecheck').toBeGreaterThan(0);
     });
 
+    it('a vitest.config.ts beside vite.config.ts is the config checked', async () => {
+        // Vitest picks vitest.config.ts first; read in its place, vite.config.ts would enable no typecheck.
+        const rejection = await rejectionOf({
+            configFiles: {
+                'vite.config.ts': undefined,
+                'vitest.config.ts': { enabled: true, include: ['test/types/**/*.ts'] },
+            },
+            files: { ...srcBuildConfig, 'test/types/a.test-d.ts': typeTestFile },
+        });
+        expect(rejection.reason).toEqual<RejectionReason>({ kind: 'tsconfig-unset' });
+        expect(rejection.message, 'the message must say typecheck.tsconfig is unset').toContain('typecheck.tsconfig');
+    });
+});
+
+describe('Every Vitest typecheck project compiles its type tests: checking one project', configLoadOptions, () => {
     it('a typecheck project with no typecheck.tsconfig is rejected', async () => {
         // The nearest tsconfig.json, srcBuildConfig's, must not stand in for the unset typecheck.tsconfig.
         const rejection = await rejectionOf({
@@ -183,6 +203,7 @@ describe('Every Vitest typecheck project compiles its type tests', { timeout: co
             files: { ...srcBuildConfig, 'test/other.test-d.ts': typeTestFile },
         });
         expect(rejection.reason).toEqual<RejectionReason>({ kind: 'no-files' });
+        expect(rejection.message, 'the message must say no file matched').toContain('matches no file');
     });
 
     it('a project that does not enable typecheck is not checked', async () => {
