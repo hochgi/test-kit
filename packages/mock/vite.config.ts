@@ -29,6 +29,8 @@ export default defineConfig({
         typecheck: {
             enabled: true,
             include: ['test/types/**/*.ts'],
+            // The package tsconfig covers src/ only; without this, tsc never sees test/types.
+            tsconfig: './test/types/tsconfig.json',
         },
     },
 });
