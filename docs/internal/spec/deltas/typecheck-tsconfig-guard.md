@@ -37,10 +37,10 @@ as TypeScript resolves its `files`, `include` and `exclude`. There SHALL be at
 least one such file.
 
 The typecheck include is `test.typecheck.include`, or Vitest's default
-typecheck include when that is unset. It matches relative to `test.dir` when set,
-and otherwise relative to the project directory. Files matched by
-`test.typecheck.exclude`, or by Vitest's default exclude when that is unset, are
-not counted. A project whose config does not enable typecheck is not checked.
+typecheck include when that is unset, matched relative to the project
+directory. Files matched by `test.typecheck.exclude`, or by Vitest's default
+exclude when that is unset, are not counted. A project whose config does not
+enable typecheck is not checked.
 
 The check SHALL report each project it rejects by its `test.projects` entry. It
 SHALL give the reason: `typecheck.tsconfig` unset, the tsconfig file missing,
@@ -67,6 +67,19 @@ no file matched, or the matched files that the tsconfig leaves out.
   without setting `typecheck.include`, whose tsconfig includes `src/**/*.ts`,
   and which contains `test/b.test-d.ts`
 - **THEN** it rejects the project and names `test/b.test-d.ts`
+
+#### Scenario: a typecheck.tsconfig that names no file is rejected
+- **WHEN** the check runs on a fixture project whose typecheck include matches
+  `test/types/a.test-d.ts`, and whose `typecheck.tsconfig` is
+  `./test/types/tsconfig.json`, which does not exist
+- **THEN** it rejects the project and names `./test/types/tsconfig.json`
+
+#### Scenario: a file the typecheck exclude matches is not counted
+- **WHEN** the check runs on a fixture project whose typecheck include is
+  `test/**/*.test-d.ts` and exclude is `test/legacy/**`, whose
+  `typecheck.tsconfig` includes `test/types/**/*.ts`, and which contains
+  `test/types/a.test-d.ts` and `test/legacy/c.test-d.ts`
+- **THEN** it does not reject the project
 
 #### Scenario: a typecheck include that matches no file is rejected
 - **WHEN** the check runs on a fixture project whose typecheck include is
@@ -114,7 +127,8 @@ n/a
 | --- | --- |
 | Checking that `test.include` and `typecheck.include` do not overlap | A `*.test.ts` file matched by both would also be type-checked. Neither core nor mock overlaps today |
 | Checking `typecheck.checker`, `typecheck.build` or `typecheck.allowJs` | No project sets them. A project that sets `typecheck.build` passes `--build` without `-p`, and this check would not model it |
-| Projects given as inline config objects in `test.projects` rather than directories | Every entry today is a directory. An inline project would need its own loader |
+| Projects given as inline config objects in `test.projects` rather than directories | Every entry today is a directory. An inline project would need its own loader, and the repository scenario fails on a non-string entry rather than skipping it |
+| Projects that set `test.dir` or `root` | Vitest 5 matches the typecheck include against `test.dir` (else `root`), and resolves `typecheck.tsconfig` against `root`. The check uses the project directory for both. No typecheck project sets either today. One that did would most likely be rejected (no file matched, or extra files named), rather than pass silently |
 
 ## Acceptance mapping
 
@@ -122,6 +136,8 @@ n/a
 2. A fixture that enables typecheck without `typecheck.tsconfig` is rejected with the reason "`typecheck.tsconfig` unset".
 3. A fixture whose tsconfig includes `src/**/*.ts` only is rejected, naming `test/types/a.test-d.ts`.
 4. A fixture with no `typecheck.include` is rejected, naming `test/b.test-d.ts` (Vitest's default include matched it).
-5. A fixture whose typecheck include matches no file is rejected with the reason "no file matched".
-6. A fixture that does not enable typecheck is not rejected.
-7. A fixture whose `test/types/tsconfig.json` includes `./**/*.ts` is not rejected.
+5. A fixture whose `typecheck.tsconfig` names no file is rejected, naming `./test/types/tsconfig.json`.
+6. A fixture whose typecheck exclude matches the one type test its tsconfig leaves out is not rejected.
+7. A fixture whose typecheck include matches no file is rejected with the reason "no file matched".
+8. A fixture that does not enable typecheck is not rejected.
+9. A fixture whose `test/types/tsconfig.json` includes `./**/*.ts` is not rejected.
