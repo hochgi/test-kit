@@ -2,7 +2,10 @@
 
 Applies to: docs/internal/spec/ci-gate.md (new requirement after "Vitest
 projects live in vitest.config.ts")
-Also touches: a new test file under `test/ci-gate/`
+Also touches: a new test file under `test/ci-gate/`. On fold, also remove the
+`docs/internal/spec/core-public-api.md` Known gaps row "Nothing checks that a
+package with Vitest `typecheck` enabled compiles its `test/types`" (added by
+hochgi/test-kit#61, if it has merged): this guard closes that gap.
 Packet: none (follow-up from hochgi/test-kit#55 and hochgi/test-kit#56)
 Ticket: none
 
