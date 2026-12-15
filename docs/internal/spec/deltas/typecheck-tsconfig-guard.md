@@ -119,6 +119,7 @@ n/a
 | A typecheck include that matches no file is rejected | Rejected. A mistyped include runs no type tests, and Vitest still reports the project green, which is the same silent pass this guard exists to stop | Requested (the type tests must actually compile) |
 | Static check through the TypeScript config parser and a glob, not an end-to-end canary run of `vitest --typecheck` | Static. A canary file inside a package races the parallel `npm test` run of that package. A temporary fixture outside the workspace cannot resolve `vitest` or `expect-type`. The static check needs no `tsc` run, so it is fast | Measurement (the canary proof in hochgi/test-kit#56) + mechanism |
 | Fixture scenarios beside the repository scenario | Included. On a repository where every project passes, the repository scenario alone cannot show that the check rejects anything | Mechanism |
+| Globbing uses Node's `fs.globSync` with a glob-pattern `exclude`, not `tinyglobby` | `tinyglobby` (Vitest's own globber) is only hoisted through `vitest`, not a declared root devDependency. A glob-pattern `exclude` needs Node 22.14+. On Node 22.0 to 22.13, which root `engines.node` (`>=22`) allows, the check throws a `TypeError`, so it cannot pass silently. CI's `node-version: 22` resolves to the latest 22.x | Source (root `package.json`, `.github/workflows/ci.yml`) + Node changelog |
 | Vitest's defaults come from `vitest/config` `configDefaults` | Read, not copied. A Vitest upgrade that changes the default typecheck include moves the check with it | Source (`configDefaults.typecheck`) |
 
 ## Out of scope (deferred)
@@ -128,6 +129,7 @@ n/a
 | Checking that `test.include` and `typecheck.include` do not overlap | A `*.test.ts` file matched by both would also be type-checked. Neither core nor mock overlaps today |
 | Checking `typecheck.checker`, `typecheck.build` or `typecheck.allowJs` | No project sets them. A project that sets `typecheck.build` passes `--build` without `-p`, and this check would not model it |
 | Projects given as inline config objects in `test.projects` rather than directories | Every entry today is a directory. An inline project would need its own loader, and the repository scenario fails on a non-string entry rather than skipping it |
+| Type tests under a dot-directory (for example `test/.cache/x.test-d.ts`) | Vitest globs with `dot: true`, but Node's glob has no `dot` option and skips dot-directories. The check would not count such a file, so one left out of the tsconfig would pass. No type test lives under a dot-directory today |
 | Projects that set `test.dir` or `root` | Vitest 5 matches the typecheck include against `test.dir` (else `root`), and resolves `typecheck.tsconfig` against `root`. The check uses the project directory for both. No typecheck project sets either today. One that did would most likely be rejected (no file matched, or extra files named), rather than pass silently |
 
 ## Acceptance mapping

@@ -5,6 +5,12 @@
  *
  * Spec: docs/internal/spec/deltas/typecheck-tsconfig-guard.md
  */
+import { globSync, statSync } from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
+import { loadConfigFromFile } from 'vite';
+import type { UserConfig } from 'vite';
+import { configDefaults } from 'vitest/config';
 
 /**
  * Why the check rejected a project.
@@ -38,19 +44,137 @@ export interface WorkspaceTypecheckReport {
     rejections: Rejection[];
 }
 
+/** A project's `test.typecheck`, with Vitest's defaults where the config leaves them unset. */
+interface TypecheckOptions {
+    enabled: boolean;
+    include: string[];
+    exclude: string[];
+    /** As configured; `undefined` when Vitest passes `tsc` no `-p`. */
+    tsconfig: string | undefined;
+}
+
+interface ProjectCheck {
+    entry: string;
+    typecheck: boolean;
+    rejection: Rejection | undefined;
+}
+
 /**
  * Checks the project in `projectDir` by its `vite.config.ts`. A project whose config does not enable
  * typecheck is not checked. Returns the rejection, reported as `entry`, or `undefined` when the project
  * is not rejected.
  */
 export async function checkTypecheckProject(projectDir: string, entry: string): Promise<Rejection | undefined> {
-    void projectDir;
-    void entry;
-    return undefined;
+    return (await checkProject(projectDir, entry)).rejection;
 }
 
 /** Loads root `vitest.config.ts` under `repoRoot`, then checks every directory its `test.projects` lists. */
 export async function checkWorkspaceTypecheckProjects(repoRoot: string): Promise<WorkspaceTypecheckReport> {
-    void repoRoot;
-    return { entries: [], typecheckEntries: [], rejections: [] };
+    const entries = projectEntries(await loadConfig(path.join(repoRoot, 'vitest.config.ts')));
+    const checks = await Promise.all(entries.map((entry) => checkProject(path.resolve(repoRoot, entry), entry)));
+    return {
+        entries,
+        typecheckEntries: checks.filter((check) => check.typecheck).map((check) => check.entry),
+        rejections: checks.flatMap((check) => check.rejection ?? []),
+    };
+}
+
+async function checkProject(projectDir: string, entry: string): Promise<ProjectCheck> {
+    const options = typecheckOptions(await loadConfig(path.join(projectDir, 'vite.config.ts')));
+    if (!options.enabled) {
+        return { entry, typecheck: false, rejection: undefined };
+    }
+    const reason = rejectionReason(projectDir, options);
+    const rejection = reason === undefined ? undefined : { entry, reason, message: messageFor(entry, reason) };
+    return { entry, typecheck: true, rejection };
+}
+
+async function loadConfig(file: string): Promise<UserConfig> {
+    const loaded = await loadConfigFromFile({ command: 'serve', mode: 'test' }, file, path.dirname(file), 'silent');
+    if (loaded === null) {
+        throw new Error(`${file} did not load`);
+    }
+    return loaded.config;
+}
+
+function projectEntries(rootConfig: UserConfig): string[] {
+    return (rootConfig.test?.projects ?? []).map((entry, index) => {
+        if (typeof entry !== 'string') {
+            throw new Error(
+                `vitest.config.ts test.projects[${index}] is not a directory; inline projects are out of scope`,
+            );
+        }
+        return entry;
+    });
+}
+
+function typecheckOptions(config: UserConfig): TypecheckOptions {
+    const typecheck = config.test?.typecheck ?? {};
+    return {
+        enabled: typecheck.enabled === true,
+        // A configured list replaces Vitest's default; it does not add to it.
+        include: typecheck.include ?? configDefaults.typecheck.include,
+        exclude: typecheck.exclude ?? configDefaults.typecheck.exclude,
+        // Vitest adds `-p` only for a truthy tsconfig, so an empty string is as unset as a missing one.
+        tsconfig: typecheck.tsconfig || undefined,
+    };
+}
+
+/** The first reason, in spec order, to reject an enabled project; `undefined` when there is none. */
+function rejectionReason(projectDir: string, options: TypecheckOptions): RejectionReason | undefined {
+    if (options.tsconfig === undefined) {
+        return { kind: 'tsconfig-unset' };
+    }
+    const tsconfigPath = path.resolve(projectDir, options.tsconfig);
+    if (!isFile(tsconfigPath)) {
+        return { kind: 'tsconfig-missing', tsconfig: options.tsconfig };
+    }
+    const matched = typecheckFiles(projectDir, options);
+    if (matched.length === 0) {
+        return { kind: 'no-files' };
+    }
+    const roots = tsconfigRootFiles(tsconfigPath);
+    const files = matched.filter((file) => !roots.has(path.resolve(projectDir, file)));
+    return files.length === 0 ? undefined : { kind: 'uncovered', files };
+}
+
+/**
+ * The files Vitest type-checks: the include less the exclude, files only, relative to `projectDir` with `/`
+ * separators, sorted. A glob-pattern `exclude` needs Node 22.14+; older Node 22 rejects the array outright.
+ */
+function typecheckFiles(projectDir: string, { include, exclude }: TypecheckOptions): string[] {
+    return globSync(include, { cwd: projectDir, exclude })
+        .map((match) => path.resolve(projectDir, match))
+        .filter(isFile)
+        .map((file) => path.relative(projectDir, file).split(path.sep).join('/'))
+        .sort();
+}
+
+/** The tsconfig's root files as TypeScript resolves `extends`, `files`, `include` and `exclude`; absolute. */
+function tsconfigRootFiles(tsconfigPath: string): Set<string> {
+    const { config, error } = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+    if (error !== undefined) {
+        // A tsconfig TypeScript cannot read has no root files to trust.
+        throw new Error(`${tsconfigPath}: ${ts.flattenDiagnosticMessageText(error.messageText, ' ')}`);
+    }
+    const parsed = ts.parseJsonConfigFileContent(config, ts.sys, path.dirname(tsconfigPath), undefined, tsconfigPath);
+    // TypeScript reports `/`-separated paths; resolving them makes them compare with Node's.
+    return new Set(parsed.fileNames.map((file) => path.resolve(file)));
+}
+
+function isFile(file: string): boolean {
+    return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+}
+
+function messageFor(entry: string, reason: RejectionReason): string {
+    switch (reason.kind) {
+        case 'tsconfig-unset':
+            return `${entry}: test.typecheck.tsconfig is unset, so tsc compiles the nearest tsconfig.json, not the type tests`;
+        case 'tsconfig-missing':
+            return `${entry}: test.typecheck.tsconfig ${reason.tsconfig} names no file`;
+        case 'no-files':
+            return `${entry}: the typecheck include, less its exclude, matches no file`;
+        case 'uncovered':
+            return `${entry}: test.typecheck.tsconfig leaves out ${reason.files.join(', ')}`;
+    }
 }
