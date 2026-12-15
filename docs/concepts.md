@@ -618,8 +618,8 @@ Built-in clock implementations:
 - `realClock()`: wall-clock time. `advance()` rejects.
 - `jestFakeClock()`: wraps `jest.advanceTimersByTime` and friends.
 - `viFakeClock()`: wraps `vi.advanceTimersByTime` and friends.
-- `sinonFakeClock(installedTimers)`: wraps a Sinon `FakeTimers` instance the
-  user already owns.
+- `sinonFakeClock(timers)`: wraps a `@sinonjs/fake-timers` clock the user
+  already owns, from `install()` or `createClock()`.
 - `manualClock()`: pure in-memory clock for non-Jest/Vitest contexts.
 
 When no `clock` option is provided, `createRig` auto-detects the test

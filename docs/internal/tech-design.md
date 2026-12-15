@@ -1501,14 +1501,40 @@ export default defineConfig({
     typecheck: {
       enabled: true,
       include: ['test/types/**/*.ts'],
+      // The package tsconfig covers src/ only; without this, tsc never sees test/types.
+      tsconfig: './test/types/tsconfig.json',
     },
   },
 });
 ```
 
-Vitest's `typecheck` mode runs the `expect-type` tests as part of the
-test suite, so type-level regressions fail CI alongside runtime
-regressions. The test/types/ folder doesn't need a separate runner.
+`typecheck.tsconfig` points at `test/types/tsconfig.json`, which keeps
+the base options and turns emit off:
+
+```json
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true
+  },
+  "include": ["./**/*.ts"]
+}
+```
+
+Vitest's `typecheck` mode runs `tsc` against `typecheck.tsconfig` and
+reports type errors only for files that tsconfig includes. If
+`typecheck.tsconfig` is unset, Vitest uses the package `tsconfig.json`.
+That file includes `src/` and excludes `test/`, so tsc never compiles
+`test/types/`, and every `expectTypeOf` and `@ts-expect-error` there
+passes no matter what it asserts. Only a package that sets
+`typecheck.tsconfig` to a tsconfig covering its `typecheck.include`
+gets type-level regressions failing CI alongside runtime regressions.
+The type tests import packages by name, so they check the built
+`dist/` declarations: run `npm run build` before `npm test`. The
+`test/types/` folder doesn't need a separate runner.
 
 ### Layered tests per package
 

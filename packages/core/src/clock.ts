@@ -21,10 +21,15 @@ export interface ManualClock extends Clock {
     tickAll(): Promise<void>;
 }
 
+/**
+ * The structural subset of a `@sinonjs/fake-timers` clock that
+ * `sinonFakeClock` accepts. It reads `now` and calls `tickAsync`, ignoring
+ * the result; `tick` is part of the type but is not called.
+ */
 export interface SinonFakeTimers {
     readonly now: number;
     tick(ms: number): void;
-    tickAsync(ms: number): Promise<void>;
+    tickAsync(ms: number): Promise<unknown>;
 }
 
 export function realClock(): Clock {

@@ -19,11 +19,6 @@ updates:
         dependency-type: development
         patterns: ['@nestjs/*']
         update-types: [major]
-      # The runtime and its DefinitelyTyped types move as a pair.
-      fake-timers-major:
-        dependency-type: development
-        patterns: ['@sinonjs/fake-timers', '@types/sinonjs__fake-timers']
-        update-types: [major]
   - package-ecosystem: github-actions
     directory: /
     schedule:
