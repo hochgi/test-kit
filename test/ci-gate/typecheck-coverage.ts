@@ -5,7 +5,7 @@
  *
  * Spec: docs/internal/spec/deltas/typecheck-tsconfig-guard.md
  */
-import { globSync, statSync } from 'node:fs';
+import { globSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { loadConfigFromFile } from 'vite';
@@ -44,6 +44,14 @@ export interface WorkspaceTypecheckReport {
     rejections: Rejection[];
 }
 
+/**
+ * The config files Vitest tries in a project directory, in order: names outer, extensions inner. Copied from
+ * Vitest 5.1.2's `CONFIG_NAMES` and `CONFIG_EXTENSIONS`, which it exports only from a hashed internal chunk.
+ */
+const configNames = ['vitest.config', 'vite.config'];
+const configExtensions = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'];
+const configFiles = configNames.flatMap((name) => configExtensions.map((extension) => name + extension));
+
 /** A project's `test.typecheck`, with Vitest's defaults where the config leaves them unset. */
 interface TypecheckOptions {
     enabled: boolean;
@@ -60,9 +68,9 @@ interface ProjectCheck {
 }
 
 /**
- * Checks the project in `projectDir` by its `vite.config.ts`. A project whose config does not enable
- * typecheck is not checked. Returns the rejection, reported as `entry`, or `undefined` when the project
- * is not rejected.
+ * Checks the project in `projectDir` by the config file Vitest picks there. A project with no config file,
+ * or whose config does not enable typecheck, is not checked. Returns the rejection, reported as `entry`, or
+ * `undefined` when the project is not rejected. Throws when `projectDir` is not an existing directory.
  */
 export async function checkTypecheckProject(projectDir: string, entry: string): Promise<Rejection | undefined> {
     return (await checkProject(projectDir, entry)).rejection;
@@ -80,13 +88,28 @@ export async function checkWorkspaceTypecheckProjects(repoRoot: string): Promise
 }
 
 async function checkProject(projectDir: string, entry: string): Promise<ProjectCheck> {
-    const options = typecheckOptions(await loadConfig(path.join(projectDir, 'vite.config.ts')));
-    if (!options.enabled) {
+    const configFile = projectConfigFile(projectDir, entry);
+    // With no config file, Vitest runs the directory on its defaults, where typecheck is off.
+    const options = configFile === undefined ? undefined : typecheckOptions(await loadConfig(configFile));
+    if (options?.enabled !== true) {
         return { entry, typecheck: false, rejection: undefined };
     }
     const reason = rejectionReason(projectDir, options);
     const rejection = reason === undefined ? undefined : { entry, reason, message: messageFor(entry, reason) };
     return { entry, typecheck: true, rejection };
+}
+
+/** The config file Vitest picks for a directory entry, as its `resolveDirectoryConfig` does; else `undefined`. */
+function projectConfigFile(projectDir: string, entry: string): string | undefined {
+    if (statSync(projectDir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+        throw new Error(
+            `${entry}: ${projectDir} is not an existing directory; test.projects globs and config-file paths are out of scope`,
+        );
+    }
+    // Vitest matches exact directory-entry names, so a case-insensitive file system does not loosen the match.
+    const names = new Set(readdirSync(projectDir));
+    const name = configFiles.find((file) => names.has(file));
+    return name === undefined ? undefined : path.join(projectDir, name);
 }
 
 async function loadConfig(file: string): Promise<UserConfig> {
