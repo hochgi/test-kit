@@ -20,6 +20,7 @@ const configLoadOptions = { timeout: configLoadTimeout };
 const fixtureEntry = 'packages/fixture';
 
 const typeTestFile = 'export {};\n';
+const sourceFile = 'export const value = 1;\n';
 
 function tsconfigIncluding(include: string[]): string {
     return `${JSON.stringify({ include })}\n`;
@@ -28,7 +29,7 @@ function tsconfigIncluding(include: string[]): string {
 /** A root tsconfig.json over src/ only, and a file for it to find: the build config of every package here. */
 const srcBuildConfig: Readonly<Record<string, string>> = {
     'tsconfig.json': tsconfigIncluding(['src/**/*.ts']),
-    'src/index.ts': 'export const value = 1;\n',
+    'src/index.ts': sourceFile,
 };
 
 /** A fixture config's `test.typecheck`; written as JSON, so the config has no imports. */
@@ -41,7 +42,8 @@ interface FixtureTypecheck {
 
 /**
  * A fixture project: `files`, plus either one `vite.config.ts` with `typecheck`, or `configFiles`, the
- * `test.typecheck` of each config file by name (`undefined` writes a config that sets no typecheck).
+ * `test.typecheck` of each config file by name (`undefined` writes a config that sets no typecheck, and
+ * an empty map writes no config file).
  */
 type FixtureProject = {
     /** Contents by path relative to the project directory. */
@@ -60,22 +62,45 @@ afterEach(() => {
     }
 });
 
-/** Writes `project` into a fresh directory under the OS temp dir, then checks it as `fixtureEntry`. */
-async function checkFixture(project: FixtureProject): Promise<Rejection | undefined> {
+/** Writes `files` into a fresh directory under the OS temp dir, removed after the test; returns its real path. */
+function writeFixtureDir(files: Readonly<Record<string, string>>): string {
     // os.tmpdir() can sit behind a symlink (/var -> /private/var on macOS); hand the check the real path.
     const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'typecheck-tsconfig-')));
     fixtureDirs.push(dir);
-    const configFiles = 'configFiles' in project ? project.configFiles : { 'vite.config.ts': project.typecheck };
-    const files: Record<string, string> = { ...project.files };
-    for (const [name, typecheck] of Object.entries(configFiles)) {
-        files[name] = `export default ${JSON.stringify({ test: { typecheck } })};\n`;
-    }
     for (const [relative, contents] of Object.entries(files)) {
         const abs = path.join(dir, relative);
         mkdirSync(path.dirname(abs), { recursive: true });
         writeFileSync(abs, contents);
     }
-    return checkTypecheckProject(dir, fixtureEntry);
+    return dir;
+}
+
+/** `project`'s files, its config files included, by path relative to the project directory. */
+function projectFiles(project: FixtureProject): Record<string, string> {
+    const configFiles = 'configFiles' in project ? project.configFiles : { 'vite.config.ts': project.typecheck };
+    const files: Record<string, string> = { ...project.files };
+    for (const [name, typecheck] of Object.entries(configFiles)) {
+        files[name] = `export default ${JSON.stringify({ test: { typecheck } })};\n`;
+    }
+    return files;
+}
+
+/** A workspace whose root vitest.config.ts lists `projects`' keys, in order, each project in that directory. */
+function writeWorkspace(projects: Readonly<Record<string, FixtureProject>>): string {
+    const files: Record<string, string> = {
+        'vitest.config.ts': `export default ${JSON.stringify({ test: { projects: Object.keys(projects) } })};\n`,
+    };
+    for (const [entry, project] of Object.entries(projects)) {
+        for (const [relative, contents] of Object.entries(projectFiles(project))) {
+            files[path.posix.join(entry, relative)] = contents;
+        }
+    }
+    return writeFixtureDir(files);
+}
+
+/** Writes `project` into a fresh directory, then checks it as `fixtureEntry`. */
+async function checkFixture(project: FixtureProject): Promise<Rejection | undefined> {
+    return checkTypecheckProject(writeFixtureDir(projectFiles(project)), fixtureEntry);
 }
 
 /** Checks `project`, asserting it is rejected and reported by its entry, which its message names. */
@@ -122,6 +147,36 @@ describe('Every Vitest typecheck project compiles its type tests: the configs ch
         expect(report.entries, 'every root test.projects entry must be loaded and checked').toEqual(listed);
         expect(report.rejections, 'no project may be rejected').toEqual([]);
         expect(report.typecheckEntries.length, 'at least one project must enable typecheck').toBeGreaterThan(0);
+    });
+
+    it('the workspace check reports each project by its entry', async () => {
+        const report = await checkWorkspaceTypecheckProjects(
+            writeWorkspace({
+                a: {
+                    typecheck: { enabled: true, include: ['test/types/**/*.ts'] },
+                    files: { 'test/types/a.test-d.ts': typeTestFile },
+                },
+                b: {
+                    typecheck: {
+                        enabled: true,
+                        include: ['test/types/**/*.ts'],
+                        tsconfig: './test/types/tsconfig.json',
+                    },
+                    files: {
+                        'test/types/tsconfig.json': tsconfigIncluding(['./**/*.ts']),
+                        'test/types/a.test-d.ts': typeTestFile,
+                    },
+                },
+                // No config file: Vitest runs c on its defaults, where typecheck is off.
+                c: { configFiles: {}, files: { 'src/index.ts': sourceFile } },
+            }),
+        );
+        expect(report.entries, 'the check must walk a, b and c, in that order').toEqual(['a', 'b', 'c']);
+        expect(report.typecheckEntries, 'exactly a and b enable typecheck').toEqual(['a', 'b']);
+        expect(
+            report.rejections.map(({ entry, reason }) => ({ entry, reason })),
+            'the only rejection is a, for typecheck.tsconfig unset',
+        ).toEqual([{ entry: 'a', reason: { kind: 'tsconfig-unset' } }]);
     });
 
     it('a vitest.config.ts beside vite.config.ts is the config checked', async () => {
