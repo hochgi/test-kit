@@ -1,0 +1,127 @@
+# Every Vitest typecheck project compiles its type tests
+
+Applies to: docs/internal/spec/ci-gate.md (new requirement after "Vitest
+projects live in vitest.config.ts")
+Also touches: a new test file under `test/ci-gate/`
+Packet: none (follow-up from hochgi/test-kit#55 and hochgi/test-kit#56)
+Ticket: none
+
+**Semver.** None. No `packages/*/src` file changes, and `test/` is not
+published.
+
+**Why.** In Vitest 5, typecheck mode runs `tsc --noEmit`, with the project
+directory as `cwd`. It adds `-p <project>/<typecheck.tsconfig>` only when
+`test.typecheck.tsconfig` is set. Unset, `tsc` uses the nearest
+`tsconfig.json`. In this repository that is the package build config, which
+includes `src/` and excludes `test/`. `tsc` then never compiles
+`test/types/*.test-d.ts`, and every `expectTypeOf` and `@ts-expect-error` in it
+passes no matter what it asserts. Vitest still reports the type-test files
+as passed, with `Type Errors  no errors`. That held for `packages/core` and
+`packages/mock`, the only two projects with typecheck enabled, until
+hochgi/test-kit#55 (core) and hochgi/test-kit#56 (mock) pointed
+`typecheck.tsconfig` at a `test/types/tsconfig.json`. Nothing stops a third
+package, or an edit to either config, from bringing the gap back. A
+deliberately false `expectTypeOf<string>().toEqualTypeOf<number>()` in
+`packages/mock/test/types/` passed `npx vitest run --project mock` before
+hochgi/test-kit#56 and fails after it.
+
+## ADDED Requirements
+
+### Requirement: Every Vitest typecheck project compiles its type tests
+For every project that root `vitest.config.ts` lists in `test.projects`, when
+that project's `vite.config.ts` sets `test.typecheck.enabled` to `true`, the
+config SHALL set `test.typecheck.tsconfig`, and that path, resolved against
+the project directory, SHALL name an existing tsconfig file. Every file that the
+project's typecheck include matches SHALL be one of that tsconfig's root files,
+as TypeScript resolves its `files`, `include` and `exclude`. There SHALL be at
+least one such file.
+
+The typecheck include is `test.typecheck.include`, or Vitest's default
+typecheck include when that is unset. It matches relative to `test.dir` when set,
+and otherwise relative to the project directory. Files matched by
+`test.typecheck.exclude`, or by Vitest's default exclude when that is unset, are
+not counted. A project whose config does not enable typecheck is not checked.
+
+The check SHALL report each project it rejects by its `test.projects` entry. It
+SHALL give the reason: `typecheck.tsconfig` unset, the tsconfig file missing,
+no file matched, or the matched files that the tsconfig leaves out.
+
+#### Scenario: every typecheck project in the repository compiles its type tests
+- **WHEN** the config of every project in root `vitest.config.ts`
+  `test.projects` is loaded and checked
+- **THEN** no project is rejected, and at least one project enables typecheck
+
+#### Scenario: a typecheck project with no typecheck.tsconfig is rejected
+- **WHEN** the check runs on a fixture project whose config enables typecheck,
+  includes `test/types/**/*.ts`, and does not set `typecheck.tsconfig`
+- **THEN** it rejects the project and says `typecheck.tsconfig` is unset
+
+#### Scenario: a tsconfig that leaves out a type test is rejected
+- **WHEN** the check runs on a fixture project whose `typecheck.tsconfig`
+  includes `src/**/*.ts`, and whose typecheck include matches
+  `test/types/a.test-d.ts`
+- **THEN** it rejects the project and names `test/types/a.test-d.ts`
+
+#### Scenario: an unset typecheck.include falls back to Vitest's default
+- **WHEN** the check runs on a fixture project whose config enables typecheck
+  without setting `typecheck.include`, whose tsconfig includes `src/**/*.ts`,
+  and which contains `test/b.test-d.ts`
+- **THEN** it rejects the project and names `test/b.test-d.ts`
+
+#### Scenario: a typecheck include that matches no file is rejected
+- **WHEN** the check runs on a fixture project whose typecheck include is
+  `test/types/**/*.ts`, with no file under `test/types/`
+- **THEN** it rejects the project and says no file matched
+
+#### Scenario: a project that does not enable typecheck is not checked
+- **WHEN** the check runs on a fixture project whose config sets no
+  `typecheck.enabled` and no `typecheck.tsconfig`
+- **THEN** it does not reject the project
+
+#### Scenario: a tsconfig that covers every type test is accepted
+- **WHEN** the check runs on a fixture project whose typecheck include matches
+  `test/types/a.test-d.ts`, and whose `typecheck.tsconfig` is
+  `./test/types/tsconfig.json` with `include` `["./**/*.ts"]`
+- **THEN** it does not reject the project
+
+## MODIFIED Requirements
+
+n/a
+
+## REMOVED Requirements
+
+n/a
+
+## Flow
+
+n/a
+
+## Decisions (rung recorded)
+
+| Decision | Outcome | Rung |
+| --- | --- | --- |
+| Which projects are checked | Every entry in root `vitest.config.ts` `test.projects`, which is the full set `npm test` runs. Today these are 20 directories, each with a `vite.config.ts` | Source ("Vitest projects live in vitest.config.ts") |
+| Require an explicit `typecheck.tsconfig` rather than model `tsc`'s search for the nearest `tsconfig.json` | Required. Unset, Vitest passes no `-p`, and the nearest `tsconfig.json` in every package here is the build config, which excludes `test/` | Requested (the hand-off for this guard) + source (Vitest 5.1.2 typechecker `spawn`) |
+| Coverage means "a root file of the tsconfig", not "reachable from one" | Root files only. Type-test files are not imported by anything, so a type test that is only reachable is not a case that comes up. Root files are the conservative reading | Source (Vitest compiles exactly the `-p` project) |
+| A typecheck include that matches no file is rejected | Rejected. A mistyped include runs no type tests, and Vitest still reports the project green, which is the same silent pass this guard exists to stop | Requested (the type tests must actually compile) |
+| Static check through the TypeScript config parser and a glob, not an end-to-end canary run of `vitest --typecheck` | Static. A canary file inside a package races the parallel `npm test` run of that package. A temporary fixture outside the workspace cannot resolve `vitest` or `expect-type`. The static check needs no `tsc` run, so it is fast | Measurement (the canary proof in hochgi/test-kit#56) + mechanism |
+| Fixture scenarios beside the repository scenario | Included. On a repository where every project passes, the repository scenario alone cannot show that the check rejects anything | Mechanism |
+| Vitest's defaults come from `vitest/config` `configDefaults` | Read, not copied. A Vitest upgrade that changes the default typecheck include moves the check with it | Source (`configDefaults.typecheck`) |
+
+## Out of scope (deferred)
+
+| Item | Consequence of deferring |
+| --- | --- |
+| Checking that `test.include` and `typecheck.include` do not overlap | A `*.test.ts` file matched by both would also be type-checked. Neither core nor mock overlaps today |
+| Checking `typecheck.checker`, `typecheck.build` or `typecheck.allowJs` | No project sets them. A project that sets `typecheck.build` passes `--build` without `-p`, and this check would not model it |
+| Projects given as inline config objects in `test.projects` rather than directories | Every entry today is a directory. An inline project would need its own loader |
+
+## Acceptance mapping
+
+1. Loading every `test.projects` entry and running the check rejects none, and at least one project enables typecheck.
+2. A fixture that enables typecheck without `typecheck.tsconfig` is rejected with the reason "`typecheck.tsconfig` unset".
+3. A fixture whose tsconfig includes `src/**/*.ts` only is rejected, naming `test/types/a.test-d.ts`.
+4. A fixture with no `typecheck.include` is rejected, naming `test/b.test-d.ts` (Vitest's default include matched it).
+5. A fixture whose typecheck include matches no file is rejected with the reason "no file matched".
+6. A fixture that does not enable typecheck is not rejected.
+7. A fixture whose `test/types/tsconfig.json` includes `./**/*.ts` is not rejected.
