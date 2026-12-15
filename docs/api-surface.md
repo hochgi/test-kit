@@ -111,6 +111,16 @@ export interface Clock {
 export function realClock(): Clock;
 export function jestFakeClock(): Clock;
 export function viFakeClock(): Clock;
+/**
+ * The structural subset of a `@sinonjs/fake-timers` clock that
+ * `sinonFakeClock` accepts. It reads `now` and calls `tickAsync`, ignoring
+ * the result; `tick` is part of the type but is not called.
+ */
+export interface SinonFakeTimers {
+    readonly now: number;
+    tick(ms: number): void;
+    tickAsync(ms: number): Promise<unknown>;
+}
 export function sinonFakeClock(timers: SinonFakeTimers): Clock;
 export interface ManualClock extends Clock {
     tickAll(): Promise<void>;
@@ -134,9 +144,10 @@ Behavior:
   `Error("jestFakeClock requires jest.useFakeTimers() to be active before
   clock.advance() is called.")` if their respective fake-timer systems
   aren't active.
-- `sinonFakeClock(timers)` requires the user to pass an installed
-  `FakeTimers` instance. The clock takes ownership of advancing it but
-  does not install or uninstall it.
+- `sinonFakeClock(timers)` takes a `@sinonjs/fake-timers` clock: one
+  from `install()`, which fakes the globals, or from `createClock()`,
+  which does not. The clock takes ownership of advancing it but does
+  not install or uninstall it.
 - `manualClock()` is a pure in-memory clock with no test-runner
   integration. `tickAll()` runs every scheduled callback whose deadline
   has passed. Useful for non-Jest/Vitest contexts.

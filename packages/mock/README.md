@@ -277,8 +277,8 @@ SUT's timers; `expect.intercept`/`expect.observe` deadlines run on real
 wall-clock time so a forgotten `clock.advance` produces a clean timeout
 diagnostic instead of a 30s hang.
 
-For Sinon, pass an installed `FakeTimers` instance explicitly:
-`createRig({ clock: sinonFakeClock(timers) })`.
+For Sinon, pass a `@sinonjs/fake-timers` clock (from `install()` or
+`createClock()`) explicitly: `createRig({ clock: sinonFakeClock(timers) })`.
 
 ## See also
 

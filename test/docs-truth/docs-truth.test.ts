@@ -503,6 +503,18 @@ function relativeMarkdownTargets(markdown: string): string[] {
     return targets;
 }
 
+/** The major of a root `package.json` devDependency range (`^15.5.0` → `15`), read live. */
+function rootDevDependencyMajor(name: string): string {
+    const manifest: unknown = JSON.parse(readUtf8(path.join(repoRoot, 'package.json')));
+    const devDependencies = isRecord(manifest) ? manifest['devDependencies'] : undefined;
+    const range = isRecord(devDependencies) ? devDependencies[name] : undefined;
+    const major = typeof range === 'string' ? /^[\^~]?(\d+)(?:\.|$)/.exec(range)?.[1] : undefined;
+    if (major === undefined) {
+        throw new Error(`root package.json devDependencies has no major-versioned range for ${name}`);
+    }
+    return major;
+}
+
 const docs = libraryDocs();
 const impl = implementationCorpus();
 const harness = harnessMarkdown();
@@ -999,6 +1011,14 @@ describe('tech-design build section matches the manifests', () => {
         );
         expect(build).not.toMatch(/lists no `devDependencies`/);
         expect(build).toMatch(/own `devDependencies`|declare their own `devDependencies`/);
+    });
+
+    it('tech-design names the fake-timers major the root manifest declares', () => {
+        const build = markdownSection(techDesign, '## Build & Distribution');
+        const major = rootDevDependencyMajor('@sinonjs/fake-timers');
+        expect(build, `tech-design must declare "@sinonjs/fake-timers": "^${major}"`).toMatch(
+            new RegExp(`"@sinonjs/fake-timers":\\s*"\\^${major}(?:\\.\\d+){0,2}"`),
+        );
     });
 
     it('tech-design does not claim pglite-driver has tests or that tsd is installed', () => {
