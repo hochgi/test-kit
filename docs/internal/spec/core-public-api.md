@@ -138,6 +138,165 @@ preserved at `docs/internal/archive/2026-12-09-GH-33-s3-serve-presigned/delta.md
   other `Rig` members) is assigned to a `Rig`-typed variable
 - **THEN** it type-checks
 
+### Requirement: sinonFakeClock accepts @sinonjs/fake-timers clocks
+`@hochgi/test-kit` SHALL export `SinonFakeTimers` with exactly this shape:
+
+```ts
+export interface SinonFakeTimers {
+    readonly now: number;
+    tick(ms: number): void;
+    tickAsync(ms: number): Promise<unknown>;
+}
+```
+
+`sinonFakeClock(timers)` SHALL type-check under `tsc --strict` against the
+published declarations (`dist/index.d.ts`), and its result SHALL be typed
+`Clock`, when `timers` is any clock `@sinonjs/fake-timers` (the major in the root
+`devDependencies`, with its bundled types) returns from `install()`,
+`install({ now })`, `withGlobal(globalThis).install()`, `createClock()` or
+`withGlobal(globalThis).createClock()`.
+
+A hand-written stub that fit the 2.1.1 interface SHALL still fit it. An object
+without `now` or without `tickAsync` SHALL NOT be accepted.
+
+The doc comment on `SinonFakeTimers` SHALL say three things: it is the
+structural subset of a `@sinonjs/fake-timers` clock that `sinonFakeClock`
+accepts; `sinonFakeClock` reads `now` and calls `tickAsync`, ignoring its result;
+and `tick` is part of the type but is not called.
+
+Rung (hochgi/test-kit#55): source and docs.
+- **Source.** `sinonFakeClock` in `packages/core/src/clock.ts` reads only `now`
+  and `tickAsync`, and awaits `tickAsync` without using its value.
+- **Docs.** `docs/api-surface.md`, `docs/concepts.md`, `packages/mock/README.md`
+  and the `autoDetectClock` doc comment promise the `install()` call.
+- **History.** Up to 2.1.1, `tickAsync` was declared `Promise<void>`. Every
+  fake-timers clock returns `Promise<number>`, so the documented
+  `sinonFakeClock(FakeTimers.install())` never compiled.
+- **`Promise<unknown>`.** It accepts both real clocks and `async tickAsync() {}`
+  stubs.
+- **`tick` is kept.** `sinonFakeClock` never calls it, but removing it would
+  break object literals annotated `SinonFakeTimers` that still set it, and that
+  is not a patch.
+- **What 2.1.2 can break.** A `tickAsync` result read through a
+  `SinonFakeTimers`-typed value and passed into a `void` or `Promise<void>` slot
+  now fails with TS2322. On 2.1.1 such a value could only be a stub or a cast.
+
+The type tests import `@hochgi/test-kit`, so they check the published `.d.ts`
+(precedent: `rig-attach.test-d.ts`). Delta preserved at
+`docs/internal/archive/2026-12-15-core-sinon-fake-clock-types/delta.md`.
+
+#### Scenario: SinonFakeTimers has exactly the specified shape
+- **WHEN** `SinonFakeTimers` is compared with the interface above
+- **THEN** the two are the same type (`expectTypeOf(...).toEqualTypeOf`): a
+  dropped `readonly`, a dropped `tick`, or a `tickAsync` typed
+  `Promise<number | void>` fails it
+
+#### Scenario: every fake-timers clock is accepted
+- **WHEN** `sinonFakeClock(c)` is written for `c` returned by each of
+  `FakeTimers.install()`, `FakeTimers.install({ now: 0 })`,
+  `FakeTimers.withGlobal(globalThis).install()`, `FakeTimers.createClock()` and
+  `FakeTimers.withGlobal(globalThis).createClock()`
+- **THEN** each call type-checks, and each result is typed `Clock`
+
+#### Scenario: a 2.1.1-style stub still fits
+- **WHEN** `{ now: 0, tick() {}, async tickAsync() {} }` is assigned to a
+  `SinonFakeTimers`-typed variable and passed to `sinonFakeClock`
+- **THEN** it type-checks
+
+#### Scenario: an object missing now or tickAsync is rejected
+- **WHEN** `sinonFakeClock` is passed `{ tick() {}, async tickAsync() {} }`, and
+  separately `{ now: 0, tick() {} }`
+- **THEN** `tsc` reports an error for each (asserted with `@ts-expect-error`)
+
+### Requirement: sinonFakeClock drives the clock it is given
+`sinonFakeClock(timers)` SHALL return a `Clock` with these properties:
+- `now()` returns `timers.now` at the time of each call.
+- `advance(d)` advances `timers` by `d.milliseconds` with `tickAsync`, and
+  resolves after every timer due in that window has run.
+- A promise that a timer callback starts gets to settle before the next due
+  timer runs.
+
+It SHALL NOT install or uninstall `timers`.
+
+Rung (hochgi/test-kit#55): source and docs.
+- **Source.** `clock.ts` was unchanged by #55.
+- **Docs.** `docs/api-surface.md` says the clock "takes ownership of advancing it
+  but does not install or uninstall it".
+- **Tests.** These are characterisation tests. The behaviour predates 2.1.2, and
+  #55 gave it its first tests, which run against the real
+  `@sinonjs/fake-timers`.
+- **Clock setup.** The tests use `createClock()`, which touches no globals. The
+  exception is the documented `install()` call, which fakes only `setTimeout`
+  and `Date` and is uninstalled by the test.
+
+#### Scenario: now() reads the clock on every call
+- **GIVEN** `const timers = FakeTimers.createClock(1000)` and
+  `const clock = sinonFakeClock(timers)`
+- **THEN** `clock.now()` is `1000`
+- **AND** after `timers.tick(50)`, `clock.now()` is `1050`
+
+#### Scenario: advance() runs the timers due in the window
+- **GIVEN** `const timers = FakeTimers.createClock(0)`, `sinonFakeClock(timers)`
+  as `clock`, and a callback scheduled with `timers.setTimeout(cb, 100)`
+- **WHEN** `await clock.advance(milliseconds(99))`
+- **THEN** `cb` has not run
+- **AND** **WHEN** `await clock.advance(milliseconds(1))`, `cb` has run once and
+  `clock.now()` is `100`
+
+#### Scenario: a timer's promise settles before the next timer runs
+- **GIVEN** a `FakeTimers.createClock(0)` clock wrapped as `clock`, a timer at
+  10 ms whose callback awaits a resolved promise and then records `'first'`, and
+  a timer at 20 ms that records `'second'`
+- **WHEN** `await clock.advance(milliseconds(20))`
+- **THEN** the records are exactly `['first', 'second']`
+
+#### Scenario: the documented install() call drives a rig
+- **GIVEN** `const timers = FakeTimers.install({ now: 0, toFake: ['setTimeout', 'Date'] })`
+  and `const rig = createRig({ clock: sinonFakeClock(timers) })`
+- **WHEN** a callback is scheduled with the global `setTimeout(cb, 100)` and
+  `await rig.clock.advance(milliseconds(100))` runs
+- **THEN** `cb` has run once, and `rig.clock.now()` and `Date.now()` are both
+  `100`
+- **AND** the global `setTimeout` is still the fake one after `advance` and
+  after `await rig.close()` (the clock did not uninstall it); the test then
+  calls `timers.uninstall()` itself
+
+### Requirement: Core type tests are compiled by npm test
+`packages/core`'s Vitest project SHALL compile every
+`packages/core/test/types/**/*.ts` file with `tsc` when it runs. A failing
+`expectTypeOf`, a type error, or an unused `@ts-expect-error` in those files
+therefore fails `npm test`. The compile SHALL use the repository's base compiler
+options (`tsconfig.base.json`: `strict`, `moduleResolution: Bundler`). It SHALL
+resolve `@hochgi/test-kit` to the published declarations in
+`packages/core/dist`, as a consumer would. It SHALL NOT change what
+`npm run typecheck` (`tsc --build`) or the package build compile.
+
+Rung (hochgi/test-kit#55): source.
+- **Intent.** `packages/core/vite.config.ts` enables `typecheck` for
+  `test/types/**/*.ts`, so those files are meant to be checked.
+- **Mechanism.** Vitest compiles only what `typecheck.tsconfig` includes. Before
+  2.1.2 that option was unset, so `tsc` used the package `tsconfig.json`, which
+  covers `src/` only. `test/types/*.test-d.ts` then passed whatever they
+  asserted.
+- **Fix.** `typecheck.tsconfig` now points at
+  `packages/core/test/types/tsconfig.json`, which carries the base options with
+  emit off and is not composite.
+- **Trade-off.** `vitest run --project core` no longer type-checks
+  `packages/core/src` as a side effect. `npm run typecheck` still covers `src` in
+  `npm run check` and CI.
+
+#### Scenario: a false type assertion fails the core project
+- **GIVEN** a type test in `packages/core/test/types/` that does not hold (for
+  example, the "every fake-timers clock is accepted" test run against the 2.1.1
+  `SinonFakeTimers`, whose `tickAsync` returns `Promise<void>`)
+- **WHEN** `npx vitest run --project core` runs (after `npm run build`)
+- **THEN** it reports `TypeCheckError` test failures in that file and exits
+  non-zero. Vitest counts in-test type errors as failed tests; its `Type Errors`
+  summary line covers only errors outside tests, so that line is not the
+  evidence
+- **AND** when every assertion holds, every test in that file passes, and the
+  run exits zero
+
 ### Requirement: Every workspace package is on major version 2
 All 14 workspace packages under `packages/` SHALL declare a version on major
 `2`. The requirement is the **major digit**, not an exact patch.
@@ -322,3 +481,4 @@ legitimate filename.
 | `packages/mysql/test/integration/mysql.test.ts` is Docker-gated, and `packages/mysql/tsconfig.json` excludes `test` | Without Docker that file is neither executed nor typechecked locally. Pre-existing. |
 | `rig.attach(promise)` that resolves after `rig.close()` rejects with `Harness is closed.` but does not close what it resolved to ([#35](https://github.com/hochgi/test-kit/issues/35)) | A late resource or adapter is leaked. Since GH-33 that can be an OS handle: a `serveS3` endpoint passed to a closed (or closing) rig keeps listening, and the caller never gets the handle to close it. |
 | Any-addition coalescing is a Boolean OR, not a base-to-working-tree net state | A `docs/internal/archive/` path passes whenever one of its touches is an addition, so two cases slip through: a merge-base file deleted and recreated untracked (`D` plus `??`, and `??` counts as an addition), and a path added on the branch then deleted in the worktree (`A` plus ` D`). Telling "added on this branch" from "existed at the merge-base" needs a third git query. RD-24162's observed defect was a false gate failure, not either missed leak. |
+| Nothing checks that a package with Vitest `typecheck` enabled compiles its `test/types`. Core does from 2.1.2, and mock since hochgi/test-kit#56 | Removing `typecheck.tsconfig` from either package's `vite.config.ts` makes the `expectTypeOf` and `@ts-expect-error` checks in that package's `test/types` pass whatever they assert. So does a new package that enables typecheck without setting it. hochgi/test-kit#60 proposes a `test/ci-gate` guard. |

@@ -294,14 +294,22 @@ root `package.json`, per-package `package.json` files, and root
 `tsconfig.json`: Vite library mode emitting `./dist/index.js` (not
 `.mjs`); nested `exports` with `import`/`require` and `.d.cts`; root
 `build` is `npm run build --workspaces --if-present` (no preceding
-`tsc --build`); tooling majors vite 6 / vitest 5 / eslint 8; per-package
-scripts include `pretest` (except pglite-driver) rather than `test:watch`;
+`tsc --build`); tooling majors vite 6 / vitest 5 / eslint 8, and
+`@sinonjs/fake-timers` at the major the root `package.json` declares;
+per-package scripts include `pretest` (except pglite-driver) rather than
+`test:watch`;
 tsconfig references include all fourteen packages plus
 `examples/grpc-client` and `examples/pg-drizzle-rls`; packages *do* declare their own `devDependencies`
 for vite/vitest/eslint/typescript. It SHALL NOT claim pglite-driver has a
 `test/` directory. It SHALL NOT offer `tsd` as an installed type-testing
 tool (`expect-type` is what is installed). Version examples SHALL not
 claim the family is at `2.0.0` while packages are at 1.x.
+
+The `@sinonjs/fake-timers` clause was added by hochgi/test-kit#55. The test
+reads the major from the manifest instead of hard-coding it, as "match the live
+root `package.json`" requires: a hard-coded `^15` would keep passing after
+Dependabot moves the manifest to 16. Delta preserved at
+`docs/internal/archive/2026-12-15-core-sinon-fake-clock-types/delta.md`.
 
 #### Scenario: tech-design module path is dist/index.js
 - **WHEN** the Build & Distribution example `package.json` in
@@ -320,6 +328,13 @@ claim the family is at `2.0.0` while packages are at 1.x.
 - **THEN** they do not claim `packages/pglite-driver/` has a `test/`
   directory, and they do not present `tsd` as an installed option without
   stating it is not in the lockfile
+
+#### Scenario: tech-design names the fake-timers major the root manifest declares
+- **GIVEN** the major `M` of `devDependencies["@sinonjs/fake-timers"]` in the
+  root `package.json` (read at test time, not written into the test)
+- **WHEN** the Build & Distribution `devDependencies` sketch in
+  `docs/internal/tech-design.md` is read
+- **THEN** it declares `"@sinonjs/fake-timers"` at `^M` (any minor and patch)
 
 ### Requirement: Resolved design decisions are not listed as open
 `docs/architecture.md` "Decisions Still Open" and matching pre-release
@@ -486,7 +501,7 @@ sequenceDiagram
 10. `APPENDIX.md` names `kysely-pglite-dialect` for pg-kysely.
 11. README, architecture package graph, and api-surface Package Names each list all fourteen published packages.
 12. architecture Repository Layout names only files that exist and includes bull, kafka, mysql, sqs, `tech-design.md`, and the real core/mock/sql/redis/s3/pglite-driver filenames.
-13. tech-design Build & Distribution matches live manifests (`dist/index.js`, workspace build, vite 6 / vitest 5 / eslint 8, no false pglite-driver `test/` or installed `tsd`).
+13. tech-design Build & Distribution matches live manifests (`dist/index.js`, workspace build, vite 6 / vitest 5 / eslint 8, `@sinonjs/fake-timers` at the root manifest's major, no false pglite-driver `test/` or installed `tsd`).
 14. Shipped decisions are not listed as open; QueryProbe is in `@hochgi/test-kit-sql` without a hedge.
 15. The named consumer-facing exports appear in `docs/api-surface.md`.
 16. `QueryProbe` / `CacheProbe` / `S3Probe` extend `ForwardableProbe`; listed call shapes are `interface`; unsupported-forward says `command`; `atLeast` and `cannotForwardNoBacking` are in the error list.
