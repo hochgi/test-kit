@@ -1,5 +1,17 @@
 # @hochgi/test-kit-s3
 
+## 2.2.1
+
+### Fixed
+
+- The published types no longer import `@aws-sdk/types`, which this package
+  never declared. `PresignCall.options` and `PresignPendingCall.options` are
+  now typed from the third parameter of `getSignedUrl`
+  (`@aws-sdk/s3-request-presigner`). That is the same
+  `RequestPresigningArguments | undefined` as before. Under strict layouts,
+  such as pnpm with `hoist: false` or Yarn PnP, the old import failed to
+  resolve (`TS2307`, or `any` with `skipLibCheck`).
+
 ## 2.2.0
 
 ### Added

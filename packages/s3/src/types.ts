@@ -1,6 +1,5 @@
 import type { ForwardablePendingCall, ForwardableProbe, ForwardableSelection } from '@hochgi/test-kit';
 import type { S3Client, ServiceInputTypes } from '@aws-sdk/client-s3';
-import type { RequestPresigningArguments } from '@aws-sdk/types';
 import type { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 // ── S3 client probe ────────────────────────────────────────────────────────
@@ -45,7 +44,12 @@ export interface PresignerAdapter {
 export interface PresignCall {
     readonly commandName: string;
     readonly commandInput: unknown;
-    readonly options: RequestPresigningArguments | undefined;
+    /**
+     * The options passed as the third argument of `signUrl` (the SDK's
+     * `RequestPresigningArguments`), or `undefined`. Typed from the
+     * `getSignedUrl` peer, so published types need no `@aws-sdk/types`.
+     */
+    readonly options: Parameters<PresignerAdapter['signUrl']>[2];
     /** The exact client passed as the first argument of `signUrl` (identity, not a copy). */
     readonly client: S3Client;
 }
@@ -53,7 +57,7 @@ export interface PresignCall {
 export interface PresignPendingCall<TResult = string> extends ForwardablePendingCall<PresignCall, TResult> {
     readonly commandName: string;
     readonly commandInput: unknown;
-    readonly options: RequestPresigningArguments | undefined;
+    readonly options: PresignCall['options'];
     readonly client: S3Client;
 }
 

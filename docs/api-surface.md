@@ -1527,6 +1527,7 @@ export interface PresignerAdapter {
 export interface PresignCall {
     readonly commandName: string;
     readonly commandInput: unknown;
+    // getSignedUrl's options type: Parameters<typeof getSignedUrl>[2]
     readonly options: RequestPresigningArguments | undefined;
     /** The exact client passed as the first argument of `signUrl`. */
     readonly client: S3Client; // type-only import from @aws-sdk/client-s3

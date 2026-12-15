@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit-s3",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Probe-driven S3 adapter with an in-memory backing",
   "keywords": [
     "testing",
