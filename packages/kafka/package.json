@@ -68,7 +68,7 @@
     "eslint": "^8.57.0",
     "kafkajs": "^2.2.4",
     "prettier": "^3.10.2",
-    "typescript": "^5.8.0",
+    "typescript": "^7.0.2",
     "vite": "^6.4.6",
     "vite-plugin-dts": "^4.0.0",
     "vitest": "^5.1.2"
