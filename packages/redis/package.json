@@ -65,7 +65,7 @@
   },
   "main": "./dist/index.cjs",
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",
     "eslint": "^8.57.0",
