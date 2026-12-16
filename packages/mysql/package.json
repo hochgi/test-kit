@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit-mysql",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Probe-driven MySQL adapter backed by a real MySQL 8 Testcontainer",
   "keywords": [
     "testing",
@@ -58,7 +58,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@testcontainers/mysql": "^12.2.2",
+    "@testcontainers/mysql": "^12.2.3",
     "@hochgi/test-kit-sql": "^2.0.0"
   },
   "peerDependencies": {
