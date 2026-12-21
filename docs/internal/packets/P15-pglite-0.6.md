@@ -1,36 +1,36 @@
 # P15 pg-*: move `@electric-sql/pglite` from `^0.3.2` to `^0.6.x`
 
-Ticket: Dependabot PR #27 (hochgi/test-kit), not to be merged as-is
-Depends on: a user decision (see "Recommendation"); in the recommended path,
-an upstream `kysely-pglite-dialect` release and a pg-sequelize adapter
-packet
-Status: shaped 2026-12-13, waiting for that decision. `/spec-to-ship` has not
-been started.
+Ticket: Dependabot PRs #27 (closed) and #44 (hochgi/test-kit), neither to be
+merged as-is
+Depends on: a decision on pg-sequelize's adapter (section 5)
+Status: shaped 2026-12-13. Updated 2026-12-21: `kysely-pglite-dialect` 1.5.0
+accepts pglite 0.6 (czeidler/kysely-pglite-dialect#12), so pg-sequelize is
+the only blocker left. `/spec-to-ship` has not been started.
 
 Scope: `packages/pglite-driver`, `packages/pg-drizzle`, `packages/pg-kysely`,
 `packages/pg-knex`, `packages/pg-sequelize`, and the private example
 `examples/pg-drizzle-rls`.
 
-#27 moves six `package.json` ranges and changes nothing else. Its CI fails
+#27 (and its re-run #44) moves six `package.json` ranges and changes nothing else. Its CI fails
 typecheck at `pg-kysely/src/{driver,factory}.ts`,
 `pg-sequelize/src/dialect.ts` and `pg-drizzle/src/factory.ts`. All of those
 errors come from the tree holding two pglite copies: workspaces nest 0.6.3,
 and the hoisted root copy stays at 0.3.16, the only version that satisfies
 every adapter's peer range. None of them is an API break.
 
-## 1. Upstream adapters and pglite 0.6 (npm, 2026-12-13)
+## 1. Upstream adapters and pglite 0.6 (npm, updated 2026-12-21)
 
 | Adapter (used by) | Latest | pglite peer | Accepts 0.6? |
 | --- | --- | --- | --- |
 | `drizzle-orm` (pg-drizzle) | 0.45.4 (`rc` 1.0.0-rc.6 also) | `>=0.2.0`, optional | yes |
 | `knex-pglite` (pg-knex) | 0.14.0 | `0.x` | yes |
-| `kysely-pglite-dialect` (pg-kysely) | 1.4.0 (2026-10-16) | `^0.2.0 \|\| ^0.3.0 \|\| ^0.4.0 \|\| ^0.5.0` | **no** |
+| `kysely-pglite-dialect` (pg-kysely) | 1.5.0 (2026-12-21) | `0.x` | yes, from 1.5.0 (1.4.0 stopped at `^0.5.0`) |
 | `@middle-management/pglite-pg-adapter` (pg-sequelize) | 0.0.4 (2026-03-03) | `^0.3.0` | **no** |
 
-- `kysely-pglite-dialect`: no issue or PR for 0.6 is open. Support for 0.4
-  (czeidler/kysely-pglite-dialect#9) and 0.5 (#10) each came as a 7–13 line
-  `package.json` + lockfile PR, merged within a day. A 0.6 PR would be the
-  same size.
+- `kysely-pglite-dialect`: czeidler/kysely-pglite-dialect#11 (issue) and
+  #12 (PR) added `|| ^0.6.0`. The maintainer merged #12, widened the peer to
+  `0.x`, and published 1.5.0 on 2026-12-21. pg-kysely must move its range
+  from `^1.4.0` to `^1.5.0` in the migration.
 - `pglite-pg-adapter`: the GitHub repo
   `middle-management/pglite-pg-adapter` returns 404, and it never shipped
   support for any pglite after 0.3. Waiting will not fix it. pg-sequelize
@@ -66,17 +66,17 @@ with #27's six ranges applied:
 
 Not run: lint, format:check, the rest of the gate, and Stryker/CRAP.
 
-**For consumers: no, not until both blocked adapters move.** `overrides`
+**For consumers: yes for every package except pg-sequelize.** `overrides`
 are not published. I simulated a consumer install of each package's
 dependency shape with pglite `^0.6.3`:
 
 | Consumer installs | Copies |
 | --- | --- |
-| pg-kysely shape | 0.5.17 (the dialect's peer, at the root) + 0.6.3 (nested) |
+| pg-kysely shape, dialect `^1.5.0` | one copy, 0.6.3 (re-simulated 2026-12-21; with 1.4.0 it was 0.5.17 + 0.6.3) |
 | pg-sequelize shape | 0.3.16 (the adapter's peer, at the root) + 0.6.3 (nested) |
 | pg-knex and pg-drizzle shapes | one copy (not simulated; follows from the ranges) |
 
-npm installs these silently, with no ERESOLVE. Because the extra copy is
+npm installs the pg-sequelize duplicate silently, with no ERESOLVE. Because the extra copy is
 only ever loaded for types, nothing breaks at runtime. Our published `.d.ts`
 do not reference the adapters' types, so consumer `tsc` is unaffected too.
 The cost is about 21–26 MB of unpacked install, and pg-sequelize running an
@@ -107,7 +107,9 @@ Behaviour a test or SUT can observe:
   `postgres` (0.4.0; 0.4.3 also made the default user and role `postgres`).
 - **Startup:** median `new PGlite()` + `waitReady` went from 229 ms to 326 ms
   (+42%, 7 runs each, this machine). Every adapter builds its own instance,
-  so this cost applies per test.
+  so this cost applies per test. Main now sets `testTimeout`
+  and `hookTimeout` to 60 s for the pglite projects, which covers the
+  cold-start timeouts seen in section 2.
 - **Transactions:** using a tx handle after its transaction has closed now
   rejects (0.5.5). Committing an aborted tx rejects with
   `TransactionAbortedError` (0.5.15). tx handles close as soon as an explicit
@@ -141,47 +143,53 @@ private, so only its range moves. Docs that pin 0.3:
 
 ## 5. Options
 
-- **A. Migrate now.** #27's ranges, the root override, five majors. Verified
-  green in this repo with no `src` change. Consumers of pg-kysely and
-  pg-sequelize carry a dead extra copy, and pg-sequelize ships on an
-  abandoned adapter outside its range. A later adapter swap would be a
-  second observable change to pg-sequelize.
+- **A. Migrate now, keeping pg-sequelize's adapter.** #27's ranges, pg-kysely
+  on `kysely-pglite-dialect` `^1.5.0`, a root override (needed only for
+  pg-sequelize's adapter), five majors. Verified green in this repo with no
+  `src` change. pg-sequelize consumers carry a dead 0.3.16 copy, and
+  pg-sequelize ships on an abandoned adapter outside its range. A later
+  adapter swap would be a second observable change to pg-sequelize.
 - **B. Migrate some packages.** Not viable. `pglite-driver` is shared, so
   leaving pg-sequelize on driver `^2` makes this workspace resolve the
   *published* 2.1.0 driver for it, not the local source, and puts two copies
   back in the tree. That is #27's failure again.
-- **C. Wait, and stage the work (recommended).** Ship one coordinated major
-  once its two blockers are cleared, and do the prep now:
-  1. Upstream: a PR to `czeidler/kysely-pglite-dialect` adding `|| ^0.6.0`.
-     This is outward-facing, so it is your call. If it has not shipped when
-     the major lands, use the root override for this repo and document the
-     duplicate for pg-kysely consumers.
-  2. pg-sequelize: shape its own packet to replace
-     `@middle-management/pglite-pg-adapter`. The first choice is pglite's
-     first-party `@electric-sql/pglite/node-postgres` (`createPgConfig(pglite)`,
-     since 0.5.13) under a real `pg` `Client`/`Pool`, with probing kept at
-     `query`. That depends on pglite ≥ 0.5.13, so it rides this major. The
-     fallback is to vendor the MIT adapter (366 lines of compiled JS).
-     Neither is verified yet.
-  3. Then one `/spec-to-ship` run: five packages to 3.0.0, pglite `^0.6.3`,
-     and the spec and README updates listed in section 4.
+- **C. Decide pg-sequelize's adapter, then one coordinated major
+  (recommended).** The kysely prerequisite is done. What remains:
+  1. Pick pg-sequelize's adapter (below), and spike it if it is S1.
+  2. One `/spec-to-ship` run: five packages to 3.0.0, pglite `^0.6.3`,
+     `kysely-pglite-dialect` `^1.5.0`, the pg-sequelize adapter change,
+     and the spec and README updates listed in section 4. With S1 or S2, no
+     root override is needed.
 
-  Meanwhile, stop Dependabot from re-proposing this bump: close #27, and/or
-  add an `ignore` for `@electric-sql/pglite` `>=0.4.0` in
-  `.github/dependabot.yml`. A sibling session is currently editing that
-  file.
+  Dependabot's #44 is #27 again. Close it when the migration PR opens, or
+  sooner.
+
+### pg-sequelize's adapter
+
+- **S1. pglite's first-party `node-postgres` (lean).**
+  `@electric-sql/pglite/node-postgres` exports `createPgConfig(pglite)`
+  (since 0.5.13): a fake `pg` connection for a real `pg` `Client`/`Pool`.
+  Probing stays at `query`. It is maintained by the pglite authors, so it
+  tracks pglite. It also swaps today's `TYPES_STUB` for real `pg.types`,
+  which brings result parsing closer to prod. The costs: `pg` becomes a
+  dependency (or a peer) of pg-sequelize; Sequelize's connect-time
+  statements, which the probe records, may change; and none of this is
+  verified. A throwaway spike (Sequelize `authenticate`, `sync`, a probed
+  query, a transaction, LISTEN/NOTIFY) answers that before the spec.
+- **S2. Vendor `@middle-management/pglite-pg-adapter`.** MIT, 366 lines of
+  compiled JS. Its behaviour is known, and there is a single copy, but we own
+  the adapter from then on.
+- **S3. Keep the abandoned adapter.** This is option A for pg-sequelize.
 
 ## Recommendation
 
-**C. Wait, then do one coordinated major.** No consumer is known to be
-blocked on 0.6, and 0.3.16 works. Option A would spend five majors to ship a
-known duplicate and an unsupported adapter, then force pg-sequelize through
-a second observable change. With C, every package moves once, and consumers
-get a single pglite copy.
+**C, with S1 if a short spike holds up, otherwise S2.** Every package moves
+once, every consumer gets one pglite copy, and pg-sequelize leaves an
+unmaintained dependency in the same major instead of a second one.
 
-If you want PG 19 sooner, A is a verified, low-effort fallback: no `src`
-change, five version bumps, and the duplicates documented in the pg-kysely
-and pg-sequelize READMEs.
+If you want PG 19 sooner, A is the verified, low-effort fallback: no `src`
+change, five version bumps, and the pg-sequelize duplicate documented in its
+README.
 
 ## Open shape question (decide before the spec)
 
@@ -194,4 +202,4 @@ duplicates, and CI should cover the lowest and highest versions in the
 range. If this is ever going to happen, this major is the cheapest time.
 
 Out: Prisma and other drivers; PGliteWorker; PGlite version matrices beyond
-the floor and ceiling; any change to #27 itself.
+the floor and ceiling; any change to #27 or #44 themselves.
