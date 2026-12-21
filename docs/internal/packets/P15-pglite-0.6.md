@@ -2,10 +2,12 @@
 
 Ticket: Dependabot PRs #27 (closed) and #44 (hochgi/test-kit), neither to be
 merged as-is
-Depends on: a decision on pg-sequelize's adapter (section 5)
+Depends on: nothing; ready for `/spec-to-ship` once the open shape questions are settled
 Status: shaped 2026-12-13. Updated 2026-12-21: `kysely-pglite-dialect` 1.5.0
 accepts pglite 0.6 (czeidler/kysely-pglite-dialect#12), so pg-sequelize is
-the only blocker left. `/spec-to-ship` has not been started.
+the only blocker left. Later on 2026-12-21: the user chose S1 for pg-sequelize,
+and a spike confirmed it works (section 5). `/spec-to-ship` has not been
+started.
 
 Scope: `packages/pglite-driver`, `packages/pg-drizzle`, `packages/pg-kysely`,
 `packages/pg-knex`, `packages/pg-sequelize`, and the private example
@@ -133,7 +135,7 @@ itself, so **all five go major**:
 | `@hochgi/test-kit-pg-drizzle` | 2.1.0 | 3.0.0 | The peer moves from `^0.3.2` to `^0.6.x`, which excludes every version installed today. It also exposes `pglite: PgliteHandle`. |
 | `@hochgi/test-kit-pg-kysely` | 2.1.0 | 3.0.0 | `pgliteTypes` and `pglite: PgliteHandle` are public. Engine and snapshots, as above. |
 | `@hochgi/test-kit-pg-knex` | 2.1.0 | 3.0.0 | No pglite type leaks, but the SUT sees PG 19 and consumer-built snapshots must match. Minor is arguable; major keeps the family's lockstep. |
-| `@hochgi/test-kit-pg-sequelize` | 2.1.0 | 3.0.0 | Same reasons as pg-knex. An adapter swap would also change the connect-time statements the probe records. |
+| `@hochgi/test-kit-pg-sequelize` | 2.1.0 | 3.0.0 | Same reasons as pg-knex. The S1 adapter swap also changes result parsing to real `pg.types`: int8 now comes back as a string (section 5). |
 
 The four pg-* packages move `@hochgi/test-kit-pglite-driver` from `^2.1.0` to
 `^3.0.0`. The `@hochgi/test-kit` peer stays at `^2.0.0`. The example is
@@ -154,42 +156,91 @@ private, so only its range moves. Docs that pin 0.3:
   *published* 2.1.0 driver for it, not the local source, and puts two copies
   back in the tree. That is #27's failure again.
 - **C. Decide pg-sequelize's adapter, then one coordinated major
-  (recommended).** The kysely prerequisite is done. What remains:
-  1. Pick pg-sequelize's adapter (below), and spike it if it is S1.
-  2. One `/spec-to-ship` run: five packages to 3.0.0, pglite `^0.6.3`,
-     `kysely-pglite-dialect` `^1.5.0`, the pg-sequelize adapter change,
-     and the spec and README updates listed in section 4. With S1 or S2, no
-     root override is needed.
+  (chosen).** Both prerequisites are done: `kysely-pglite-dialect` 1.5.0
+  shipped, and pg-sequelize's adapter is decided (S1) and spiked (below).
+  What remains is one `/spec-to-ship` run: five packages to 3.0.0, pglite
+  `^0.6.3`, `kysely-pglite-dialect` `^1.5.0`, the S1 adapter change, and the
+  doc updates listed in section 4 and below. No root override is needed.
 
   Dependabot's #44 is #27 again. Close it when the migration PR opens, or
   sooner.
 
-### pg-sequelize's adapter
+### pg-sequelize's adapter: S1, chosen and spiked
 
-- **S1. pglite's first-party `node-postgres` (lean).**
-  `@electric-sql/pglite/node-postgres` exports `createPgConfig(pglite)`
-  (since 0.5.13): a fake `pg` connection for a real `pg` `Client`/`Pool`.
-  Probing stays at `query`. It is maintained by the pglite authors, so it
-  tracks pglite. It also swaps today's `TYPES_STUB` for real `pg.types`,
-  which brings result parsing closer to prod. The costs: `pg` becomes a
-  dependency (or a peer) of pg-sequelize; Sequelize's connect-time
-  statements, which the probe records, may change; and none of this is
-  verified. A throwaway spike (Sequelize `authenticate`, `sync`, a probed
-  query, a transaction, LISTEN/NOTIFY) answers that before the spec.
-- **S2. Vendor `@middle-management/pglite-pg-adapter`.** MIT, 366 lines of
-  compiled JS. Its behaviour is known, and there is a single copy, but we own
-  the adapter from then on.
-- **S3. Keep the abandoned adapter.** This is option A for pg-sequelize.
+**S1: pglite's first-party `node-postgres`.** `@electric-sql/pglite/node-postgres`
+exports `createPgConfig(pglite)` (since 0.5.13). Its `connection` is a fake
+`pg` connection that sends protocol messages through
+`pglite.execProtocolStream`, so a real `pg.Client` does its own protocol
+handling and type parsing on top, as in prod. The pglite authors maintain it.
+The rejected alternatives were vendoring the abandoned adapter (S2) and
+keeping it (S3, which is option A).
+
+**Spike (2026-12-21, throwaway; parked on the local branch
+`spike/p15-pg-sequelize-node-postgres`, not pushed).** On the migrated
+ranges (pglite `^0.6.3` everywhere, `kysely-pglite-dialect` `^1.5.0`, no
+root override) the changes were:
+
+- `pg-sequelize/src/dialect.ts` (+20/−95): both dialect modules become
+  `{ Client, types: pg.types }`. `Client` subclasses `pg.Client` and takes
+  a fresh `createPgConfig(pglite).connection` per instance, because
+  Sequelize's pool ends idle clients and builds new ones. The probed client
+  overrides `query` with the existing `interceptQuery`. `TYPES_STUB`, the
+  `Pool` classes and the callback and `EventEmitter` shims all go.
+- `package.json`: `@middle-management/pglite-pg-adapter` out, `pg`
+  `^8.23.1` in (plus `@types/pg`). `vite.config.ts`: `'pg'` must be in
+  `external`, or vite bundles `pg` and it fails at import.
+- The lockfile needed `npm dedupe`. A plain `npm install` kept the stale root
+  0.3.16 entry, which drizzle-orm's optional peer was pinning. After the
+  dedupe, the tree holds one copy, 0.6.3.
+
+Results:
+
+- `npm run typecheck`, `npm run build` and pg-sequelize `lint`: clean.
+- The pglite and pg-* Vitest projects: 103/104. The one failure is a real
+  behaviour change. A raw `SELECT` of a `BIGINT` column now returns the
+  string `'2'` where the old adapter returned the number `2`. Real `pg`
+  against prod Postgres returns int8 as a string, so this is a fidelity gain,
+  but consumers will see it.
+- A throwaway test exercised a managed transaction commit and a rollback on
+  throw. `START TRANSACTION;` and `COMMIT;` are probe calls. It also
+  checked that `timestamptz` parses to `Date`, that `text[]` parses to an
+  array, that a reconnect after the pool reaps an idle client (1 s) works,
+  and that a multi-statement raw query without parameters works. All
+  passed.
+- Connect-time probe calls are unchanged: the `pg_type`/`pg_range` lookup,
+  then `SHOW SERVER_VERSION`. The fake connection sends no
+  `ParameterStatus`, so Sequelize still asks for the version.
+
+Not covered by the spike: Stryker/CRAP, the rest of the gate, and
+`examples/`, which does not use pg-sequelize.
+
+Open for the spec:
+
+- **`pg` as a dependency or a peer.** As a peer, the consumer's own `pg`
+  supplies `pg.types`, so a prod-side `pg.types.setTypeParser(20, …)` (or
+  `pg.defaults.parseInt8`) applies in tests too. As a dependency, pg-sequelize
+  carries its own registry, the same trap pg-kysely's `pgliteTypes` works
+  around.
+- **The int8/`numeric` string change.** Update the failing test to `'2'`,
+  and state the change in the pg-sequelize README as part of the 3.0.0
+  break.
+- **Old workarounds that may now be dead.** `PGLITE_SAFE_OPTIONS` exists
+  because "PGlite does not support multiple commands in a single prepared
+  statement", but multi-statement simple queries now work. The `showIndex`
+  stub in `syncModels` exists because PGlite returned array columns that
+  crashed Sequelize, and arrays now parse through `pg.types`. Keep both, or
+  prove them dead and remove them.
+- **Docs that name the old adapter:** `packages/pg-sequelize/README.md`
+  (intro, the flow diagram, "`pglite-pg-adapter` is young") and
+  `APPENDIX.md` §2a and the verdict.
 
 ## Recommendation
 
-**C, with S1 if a short spike holds up, otherwise S2.** Every package moves
+**C with S1: one coordinated major, now unblocked.** Every package moves
 once, every consumer gets one pglite copy, and pg-sequelize leaves an
-unmaintained dependency in the same major instead of a second one.
-
-If you want PG 19 sooner, A is the verified, low-effort fallback: no `src`
-change, five version bumps, and the pg-sequelize duplicate documented in its
-README.
+unmaintained dependency in the same major. The next step is `/spec-to-ship`
+on this packet, after settling the two open shape questions (`pg` peer or
+dependency, above; the pglite peer question, below).
 
 ## Open shape question (decide before the spec)
 
