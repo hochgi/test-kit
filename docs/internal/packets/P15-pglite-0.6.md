@@ -216,11 +216,19 @@ Not covered by the spike: Stryker/CRAP, the rest of the gate, and
 
 Open for the spec:
 
-- **`pg` as a dependency or a peer.** As a peer, the consumer's own `pg`
-  supplies `pg.types`, so a prod-side `pg.types.setTypeParser(20, …)` (or
-  `pg.defaults.parseInt8`) applies in tests too. As a dependency, pg-sequelize
-  carries its own registry, the same trap pg-kysely's `pgliteTypes` works
-  around.
+- **`pg` as a dependency or a peer.** The type-parser registry is *not*
+  per `pg` copy. It lives in the separate `pg-types` package, which pg ≥ 8.16
+  pins at exactly 2.2.0 (older 8.x: `^2.1.0`), so a second `pg` copy almost
+  always shares the consumer's registry. A prod-side
+  `pg.types.setTypeParser(20, …)` or `pg.defaults.parseInt8` applies either
+  way. A peer would still share prod's exact `pg` version and its other
+  `pg.defaults`. Against that, pglite's fake connection relies on `pg.Client`
+  internals (the undocumented `connection` option, `parsedStatements`,
+  `submittedNamedStatements`), and pglite itself tests against `pg`
+  `^8.14.0`. A peer would make a consumer on an older `pg` upgrade their prod
+  driver before they could install the kit; with a dependency, npm reuses
+  their copy when it is in range and nests a tested one when it is not.
+  Lean: a dependency, with a range CI actually exercises.
 - **The int8/`numeric` string change.** Update the failing test to `'2'`,
   and state the change in the pg-sequelize README as part of the 3.0.0
   break.
@@ -245,12 +253,32 @@ dependency, above; the pglite peer question, below).
 ## Open shape question (decide before the spec)
 
 Should `@electric-sql/pglite` become a **peer** of `pglite-driver` and every
-pg-* package, as pg-drizzle already has it? Then the consumer owns the one
-copy and picks a Postgres major that matches prod. pg-kysely's `pgliteTypes`
-workaround and the "same PGlite version" snapshot rule would stop being
-traps. The cost: peer conflicts become loud ERESOLVE errors instead of silent
-duplicates, and CI should cover the lowest and highest versions in the
-range. If this is ever going to happen, this major is the cheapest time.
+pg-* package, as pg-drizzle already has it? The two shapes differ only when
+the consumer's own pglite does not fit the kit's range. A dependency then
+gets a silent second copy; a peer gets a loud ERESOLVE from npm (pnpm warns,
+and yarn never auto-installs peers). For pglite a second copy is a real
+hazard:
+
+- the consumer's snapshot Blob comes from their copy and fails in the kit's
+  with an opaque "PGlite failed to initialize properly";
+- `PgliteHandle.pglite` is a nominal `PGlite`, so it does not type-check
+  against the consumer's `PGlite`;
+- mutating pglite's `types` only affects one copy, which is why pg-kysely
+  exports `pgliteTypes`.
+
+pg-drizzle already peers pglite while its own `pglite-driver` depends on it,
+so the two copies line up only by range luck.
+
+The costs of a peer: yarn users add pglite by hand; every future pglite move
+is a two-package bump for consumers; and each extra minor in the range is
+another CI target. A single-minor range, `^0.6.3`, keeps that cost at zero
+today, and can widen later as a minor release. Switching is a breaking
+change in itself, so it is free inside this major and costs another major
+later. Peers do not fix `file:`-linked local checkouts, which resolve peers
+from the checkout's own `node_modules`.
+
+Lean: a peer at `^0.6.3` on all five packages, each keeping pglite as a
+devDependency.
 
 Out: Prisma and other drivers; PGliteWorker; PGlite version matrices beyond
 the floor and ceiling; any change to #27 or #44 themselves.
