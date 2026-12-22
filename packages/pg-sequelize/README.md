@@ -218,8 +218,10 @@ pg.types.setTypeParser(20, (value) => Number(value)); // 20 is the int8 oid
 
 ### Changes from 2.x
 
-2.x turned every string made only of digits into a number, whatever the
-column type, and passed PGlite's own parsed values through for the rest.
+2.x turned every string that looked like a number (digits, with an
+optional `-` and decimal part, such as `'00123'` or `'12.50'`) into a
+number, whatever the column type, and passed PGlite's own parsed values
+through for the rest.
 3.0 returns what `pg` returns, as listed above, so these values change:
 
 - `BIGINT` and `NUMERIC` (`DECIMAL`) values are strings, not numbers;
