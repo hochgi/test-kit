@@ -4,16 +4,26 @@ PGlite-backed Sequelize v6 adapter for component tests, with the same
 probe model as [`@hochgi/test-kit-pg-kysely`](../pg-kysely/README.md)
 and [`@hochgi/test-kit-pg-knex`](../pg-knex/README.md).
 
-Bridges Sequelize to PGlite via
-[`@middle-management/pglite-pg-adapter`](https://www.npmjs.com/package/@middle-management/pglite-pg-adapter)
-behind Sequelize's `dialectModule` hook. See [`APPENDIX.md`](../../APPENDIX.md)
-for the adapter-landscape evaluation that informed this design.
+Sequelize runs on the real [`pg`](https://www.npmjs.com/package/pg) driver,
+behind Sequelize's `dialectModule` hook. `pg` talks to PGlite through
+PGlite's own `@electric-sql/pglite/node-postgres` connection instead of a
+socket. See [`APPENDIX.md`](../../APPENDIX.md) for the adapter-landscape
+evaluation that informed this design.
 
 ## Install
 
 ```bash
 npm install --save-dev @hochgi/test-kit @hochgi/test-kit-pg-sequelize sequelize
 ```
+
+This package runs `@electric-sql/pglite` `^0.6.3`, which is PostgreSQL 19,
+and depends on `pg` `^8.23.1`. Upgrading from 2.x? pglite 0.6 changes the
+engine, the default database and the snapshot format; see
+[Upgrading to 3.0](../pglite-driver/README.md#upgrading-to-30). 3.0 also
+serialises `bind` values and returns results as `pg` does, so `Date`
+parameters into `timestamp` columns, and `BIGINT`, `NUMERIC`, digit-only
+`TEXT`, `DATE`, `INTERVAL`, range and `BYTEA` results, change; see
+[Changes from 2.x](#changes-from-2x).
 
 If your test runner needs an ESM dynamic-import flag (Jest), set:
 
@@ -161,7 +171,10 @@ const db = await rig.attach(
 2. One `Blob` can seed any number of instances. Each gets its own copy, so
    tests stay isolated.
 3. The snapshot must come from the same PGlite version and the same
-   `extensions` as the instances that load it.
+   `extensions` as the instances that load it. Rebuild it whenever the
+   pglite version changes. If it does not load, the factory rejects before
+   `preBootstrap`, `models` sync or `bootstrap` run, with an error naming
+   the installed `@electric-sql/pglite` version.
 4. `preBootstrap`, `models` sync and `bootstrap` still run after the load
    and after every `reset()`. They must be idempotent over the snapshot's
    state, not only over an empty `public` schema (for example,
@@ -173,21 +186,91 @@ types in `public` and re-runs `preBootstrap`, `models` sync and `bootstrap`.
 For a Drizzle `migrate()` version of this recipe, see
 [`@hochgi/test-kit-pg-drizzle`](../pg-drizzle/README.md#start-from-a-snapshot).
 
+## Result types
+
+Results parse as they do with `pg` against a production Postgres: through
+Sequelize's own type parsers first, then `pg.types` for every type
+Sequelize does not parse itself. With the default parsers:
+
+- `BIGINT` (`int8`) values come back as strings, as `pg` returns them;
+- `INTEGER` values come back as numbers;
+- `NUMERIC` (`DECIMAL`) values come back as strings with the column's
+  scale: `numeric(10,2)` holding `12.5` comes back as `'12.50'`;
+- `TEXT` values come back unchanged, so one made only of digits keeps its
+  leading zeros (`'00123'`);
+- `DATE` (`DATEONLY`) values come back as `'YYYY-MM-DD'` strings;
+- `TIMESTAMPTZ` values come back as `Date`s;
+- `INTERVAL` values come back as interval objects: `'1 day'` has `days`
+  equal to `1`;
+- range values (`int4range` and the like) come back as Sequelize range
+  arrays of `{ value, inclusive }` bounds;
+- `BYTEA` values come back as `Buffer`s;
+- `TEXT[]` values come back as arrays of strings.
+
+A parser your code registers with `pg.types.setTypeParser` applies here
+too: `pg` keeps its parsers in `pg-types`, which the kit's `pg` and yours
+normally share. To read `BIGINT` as a number:
+
+```typescript
+import pg from "pg";
+
+pg.types.setTypeParser(20, (value) => Number(value)); // 20 is the int8 oid
+```
+
+## Changes from 2.x
+
+2.x ran each statement through `pglite.query`. 3.0 runs it through `pg`, so
+parameters and results behave as they do with `pg` against a production
+Postgres.
+
+**Parameters.** `bind` values are serialised by `pg`. A JS `Date` bound
+into a `timestamp` (without time zone) column is written in the test
+process's local time, as `pg` does in production; 2.x wrote it in UTC.
+`timestamptz` columns, and values passed as `replacements` (which
+Sequelize inlines itself), are unchanged.
+
+**Results.** 2.x turned every string that looked like a number (digits,
+with an optional `-` and decimal part, such as `'00123'` or `'12.50'`) into
+a number, whatever the column type, and passed PGlite's own parsed values
+through for the rest. 3.0 returns what `pg` returns, as listed under
+[Result types](#result-types), so these values change:
+
+- `BIGINT` and `NUMERIC` (`DECIMAL`) values are strings, not numbers;
+- a `TEXT` value made only of digits stays a string and keeps its leading
+  zeros (`'00123'`), instead of becoming a number;
+- `DATE` (`DATEONLY`) values are `'YYYY-MM-DD'` strings;
+- `INTERVAL` values are interval objects;
+- range values are Sequelize range arrays;
+- `BYTEA` values are `Buffer`s.
+
 ## How it works
 
 ```
-SUT → Sequelize v6 → dialectModule → pglite-pg-adapter (pg.Client/Pool) → PGlite (real Postgres WASM)
+SUT → Sequelize v6 → dialectModule → pg.Client → @electric-sql/pglite/node-postgres connection → PGlite (PostgreSQL 19, WASM)
 ```
 
 1. PGlite runs real PostgreSQL compiled to WebAssembly — JSONB, GIN
    indexes, CTEs, and type casts behave exactly like a real Postgres.
-2. `@middle-management/pglite-pg-adapter` wraps PGlite behind the
-   standard `pg` module surface (`Client`, `Pool`).
-3. Sequelize's `dialectModule` option substitutes the adapter for the
-   real `pg` module, so Sequelize talks to PGlite without knowing the
-   difference.
+2. Sequelize's `dialectModule` option hands Sequelize a `pg` module whose
+   `Client` is the real `pg.Client`, given a connection from
+   `createPgConfig(pglite)` in `@electric-sql/pglite/node-postgres`
+   instead of a socket. `pg` does its own protocol handling and type
+   parsing on top, as in production.
+3. Each client Sequelize's pool builds gets its own connection on the same
+   PGlite instance. Ending a client does not close PGlite.
+4. Statements on the shared PGlite instance run one at a time, from the
+   probed and the maintenance Sequelize alike, so overlapping statements
+   each get their own result; a call a probe rule leaves pending has not
+   reached PGlite, so it holds nothing up.
 
-The adapter classes close over the PGlite instance rather than passing
+The probed Sequelize's `Client` records every `query()` as a call. That
+includes `START TRANSACTION;`, `COMMIT;` and `ROLLBACK;`, and the two
+statements Sequelize sends when a client connects: a `pg_type` lookup
+starting `WITH ranges AS`, then `SHOW SERVER_VERSION`. The maintenance
+Sequelize (`bootstrap`, `seed`, `reset`) uses the same `Client` without the
+probe, so its statements are not calls.
+
+The `Client` classes close over the PGlite instance rather than passing
 it through config, to prevent Sequelize's internal `lodash.cloneDeep`
 from crashing on PGlite's WASM buffers.
 
@@ -213,11 +296,21 @@ await queryPromise;
 
 ## Known limitations / gotchas
 
-- **`pglite-pg-adapter` is young** (v0.0.4 at time of writing). Monitor
-  for breaking changes.
 - **Sequelize v6 only.** Sequelize v7 removes `dialectModule` /
   `dialectModulePath`; this approach will not work with v7+ without an
   alternative mechanism.
+- **A `bind` value `pg` cannot serialise also fails the next statement.**
+  A circular object, or a `toPostgres` that throws, rejects its own query
+  (for example `Converting circular structure to JSON`), as with `pg` in
+  production. PGlite's node-postgres connection has by then half-written
+  that statement into a message buffer it shares across connections, so
+  the next statement on the adapter rejects with `invalid message format`.
+  The statement after that runs normally.
+- **Raw multi-statement queries work, except with `bind`.**
+  `adapter.query("select 1; select 2")` runs as one simple query, and so
+  does a query with `replacements`, which Sequelize inlines. With `bind`,
+  `pg` prepares the statement, and Postgres allows one command per
+  prepared statement, as on a real server.
 - **UUID column validation.** PGlite enforces `DataType.UUID` strictly.
   Use proper UUID strings (e.g. `crypto.randomUUID()`) when seeding —
   arbitrary string IDs like `'test-report-1'` fail with

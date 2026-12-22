@@ -29,7 +29,13 @@ npm install --save-dev @hochgi/test-kit @hochgi/test-kit-pg-drizzle drizzle-orm 
 ```
 
 Peers: `drizzle-orm` `>=0.30.6 <1` (CI exercises 0.45.x) and
-`@electric-sql/pglite` `^0.3.2`.
+`@electric-sql/pglite` `^0.6.3`, the same range
+`@hochgi/test-kit-pglite-driver` depends on, so npm installs one copy for
+both. pglite 0.6 is PostgreSQL 19.
+
+Upgrading from 2.x? pglite 0.6 changes the engine, the default database
+and the snapshot format; see
+[Upgrading to 3.0](../pglite-driver/README.md#upgrading-to-30).
 
 ## Quick start
 
@@ -101,8 +107,10 @@ PGlite extensions. `loadDataDir` starts PGlite from a data directory (see
   `PgTable` through the unprobed maintenance Drizzle. No-op for empty `rows`.
 - `reset({ keepRules? })` — drops user tables in `public` and re-runs
   `bootstrap`.
-- `close()` — disposes PGlite. Handled automatically by `rig.close()` if
-  attached.
+- `close()` — stops `probe`, rejects the calls held inside a transaction,
+  then disposes PGlite (see
+  [Limitation: one transaction at a time](#limitation-one-transaction-at-a-time)).
+  Handled automatically by `rig.close()` if attached.
 - `pglite` — the underlying `PgliteHandle` (see
   `@hochgi/test-kit-pglite-driver`). `pglite.maintenance.execute(...)` is an
   unprobed read for assertions.
@@ -152,7 +160,10 @@ const db = await rig.attach(
 2. One `Blob` can seed any number of instances. Each gets its own copy, so
    tests stay isolated.
 3. The snapshot must come from the same PGlite version and the same
-   `extensions` as the instances that load it.
+   `extensions` as the instances that load it. Rebuild it whenever the
+   pglite version changes. If it does not load, the factory rejects before
+   `bootstrap` with an error naming the installed `@electric-sql/pglite`
+   version.
 4. `bootstrap` still runs after the load and after every `reset()`. It must
    be idempotent over the snapshot's state, not only over an empty `public`
    schema. `migrate()` with `migrationsSchema: "public"` is: over the
@@ -254,7 +265,21 @@ If your component's timeout fires inside the transaction callback (so the
 callback throws), the transaction rolls back and PGlite is free for the
 next request even though the timed-out call is still pending in the probe.
 A timeout raced outside the transaction does not free it: the transaction
-holds PGlite until the call is settled.
+holds PGlite until the call is settled. `rig.close()` does not wait for
+it. The adapter's `close()` first stops the probe, so a statement that
+reaches it from then on (a transaction queued behind the held one, a
+retry) rejects with `Harness is closed.`. It then rejects each call held
+inside a transaction (neither settled nor forwarded yet) with an `Error`
+whose message is `pg-drizzle: closed while this call was pending`, so the
+transaction rolls back and close completes. The SUT sees that rejection,
+wrapped by Drizzle in a `DrizzleQueryError` whose `cause` is that `Error`.
+Inside a nested `tx.transaction(...)` it sees `Harness is closed.` instead:
+Drizzle answers the rejection with `rollback to savepoint`, which reaches
+the stopped probe.
+If nothing in the SUT handles that promise, it surfaces as an unhandled
+rejection, which fails a Vitest run. A call held outside a transaction
+stays unsettled, and a statement PGlite is already running settles with
+its own result.
 
 Cross-transaction race tests need a multi-connection backing, which this
 package does not provide.

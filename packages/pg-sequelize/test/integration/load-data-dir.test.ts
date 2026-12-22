@@ -6,7 +6,7 @@
  * pg-sequelize exposes no PGlite handle, so unprobed state is observed through
  * `seed`'s maintenance path and the bootstrap's own reads.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, assert, beforeAll, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { QueryTypes, type Sequelize } from 'sequelize';
 import { createRig, type Rig } from '@hochgi/test-kit';
@@ -121,5 +121,40 @@ describe('Requirement: pg-* adapters forward loadDataDir (pg-sequelize)', () => 
             'no bootstrap or seed statement is a call',
         ).toEqual([]);
         expect(rows, 'the select runs against the loaded database').toEqual([SNAPSHOT_ROW, SEEDED_ROW]);
+    });
+});
+
+/** What `promise` rejects with, or `undefined` if it resolved (a resolved adapter is closed with its rig). */
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+    try {
+        await promise;
+    } catch (err) {
+        return err;
+    }
+    return undefined;
+}
+
+describe('Requirement: A data directory PGlite cannot start from fails with a version hint (pg-sequelize)', () => {
+    it('Scenario: each pg-* factory surfaces the hint without bootstrapping', async () => {
+        // pg-sequelize's bootstrap phase is preBootstrap, models sync and
+        // bootstrap; neither hook may run. (models sync is not counted: it
+        // needs `models` and a sequelize-typescript `SequelizeClass`.)
+        const runs = { preBootstrap: 0, bootstrap: 0 };
+
+        const error = await rejectionOf(
+            attach({
+                loadDataDir: new Blob([]),
+                preBootstrap: async () => {
+                    runs.preBootstrap += 1;
+                },
+                bootstrap: async () => {
+                    runs.bootstrap += 1;
+                },
+            }),
+        );
+
+        assert.instanceOf(error, Error, 'createProbedSequelizeAdapter({ loadDataDir: new Blob([]) }) must reject');
+        expect(error.message).toContain('same PGlite version');
+        expect(runs, 'bootstrap-phase invocations').toEqual({ preBootstrap: 0, bootstrap: 0 });
     });
 });

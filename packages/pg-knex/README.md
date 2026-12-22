@@ -11,6 +11,11 @@ model as [`@hochgi/test-kit-pg-kysely`](../pg-kysely/README.md). Uses
 npm install --save-dev @hochgi/test-kit @hochgi/test-kit-pg-knex knex
 ```
 
+This package runs `@electric-sql/pglite` `^0.6.3`, which is PostgreSQL 19.
+Upgrading from 2.x? pglite 0.6 changes the engine, the default database
+and the snapshot format; see
+[Upgrading to 3.0](../pglite-driver/README.md#upgrading-to-30).
+
 ## Quick start
 
 ```typescript
@@ -123,7 +128,10 @@ const db = await rig.attach(
 2. One `Blob` can seed any number of instances. Each gets its own copy, so
    tests stay isolated.
 3. The snapshot must come from the same PGlite version and the same
-   `extensions` as the instances that load it.
+   `extensions` as the instances that load it. Rebuild it whenever the
+   pglite version changes. If it does not load, the factory rejects before
+   `bootstrap` with an error naming the installed `@electric-sql/pglite`
+   version.
 4. `bootstrap` still runs after the load and after every `reset()`. It must
    be idempotent over the snapshot's state, not only over an empty `public`
    schema (for example, `CREATE TABLE IF NOT EXISTS`).

@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit-pglite-driver",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "Internal PGlite lifecycle helper shared across pg-* packages",
   "keywords": [
     "testing",
@@ -57,7 +57,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.3.2"
+    "@electric-sql/pglite": "^0.6.3"
   },
   "main": "./dist/index.cjs",
   "devDependencies": {

@@ -1,6 +1,6 @@
 {
   "name": "@hochgi/test-kit-pg-kysely",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "Probe-driven Kysely adapter backed by PGlite",
   "keywords": [
     "testing",
@@ -58,10 +58,10 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.3.2",
-    "@hochgi/test-kit-pglite-driver": "^2.1.0",
+    "@electric-sql/pglite": "^0.6.3",
+    "@hochgi/test-kit-pglite-driver": "^3.0.0",
     "@hochgi/test-kit-sql": "^2.0.0",
-    "kysely-pglite-dialect": "^1.4.0"
+    "kysely-pglite-dialect": "^1.5.0"
   },
   "peerDependencies": {
     "@hochgi/test-kit": "^2.0.0",
