@@ -1,0 +1,464 @@
+# P15 pg-*: move `@electric-sql/pglite` from `^0.3.2` to `^0.6.3`
+
+Applies to: docs/internal/spec/pglite-driver.md (the PGlite family file; on
+fold, retitle it "pglite-driver and the pg-* family")
+Also modifies: docs/internal/spec/core-public-api.md,
+docs/internal/spec/pg-drizzle.md, docs/internal/spec/docs-truth.md. Each
+requirement below names its target file when it is not `pglite-driver.md`.
+Packet: docs/internal/packets/P15-pglite-0.6.md
+Ticket: Dependabot PRs #27 (closed) and #44 (hochgi/test-kit). This change
+supersedes both.
+
+**Semver.** Major, five packages. Core and the other eight packages do not
+move.
+
+| Package | From | To |
+| --- | --- | --- |
+| `@hochgi/test-kit-pglite-driver` | 2.1.0 | 3.0.0 |
+| `@hochgi/test-kit-pg-drizzle` | 2.1.0 | 3.0.0 |
+| `@hochgi/test-kit-pg-kysely` | 2.1.0 | 3.0.0 |
+| `@hochgi/test-kit-pg-knex` | 2.1.0 | 3.0.0 |
+| `@hochgi/test-kit-pg-sequelize` | 2.1.0 | 3.0.0 |
+
+Why it is breaking, for consumers:
+
+- **Engine:** tests run PostgreSQL 19.0 instead of 17.5, and the default
+  database is now `postgres`, not `template1`.
+- **Types:** `PgliteHandle.pglite` is pglite 0.6's `PGlite`.
+- **pg-drizzle peer:** it moves from `^0.3.2` to `^0.6.3`.
+- **Snapshots:** a `loadDataDir` snapshot dumped by pglite 0.3 no longer
+  loads.
+- **Extensions:** extension objects outside `@electric-sql/pglite/contrib/*`
+  (`vector`, `pg_ivm`, `pgtap`, `pg_uuidv7`, `age`, `pg_hashids`) now come
+  from separate npm packages.
+- **pg-sequelize results:** raw `BIGINT` values come back as strings.
+
+The pg-* packages keep `@hochgi/test-kit` as a peer at `^2.0.0`, and move
+their `@hochgi/test-kit-pglite-driver` dependency to `^3.0.0`.
+
+No public option, type name or export is added or removed. One error changes:
+`createPgliteHandle` (and therefore each pg-* factory) rejects with a
+version hint when `loadDataDir` cannot be started from. pg-sequelize swaps its
+adapter for `pg` over PGlite's first-party `@electric-sql/pglite/node-postgres`
+connection. What the probe records does not change: the same statements
+are calls before and after. The Goldilocks boundary does not move.
+
+## ADDED Requirements
+
+### Requirement: The PGlite family resolves one pglite 0.6 copy
+`packages/pglite-driver`, `packages/pg-kysely`, `packages/pg-knex` and
+`packages/pg-sequelize` SHALL declare `@electric-sql/pglite` in
+`dependencies` at `^0.6.3`, and SHALL NOT declare it in `peerDependencies`.
+
+`packages/pg-drizzle` SHALL declare it in `peerDependencies` and in
+`devDependencies`, both at `^0.6.3`. Its peer range SHALL equal
+`packages/pglite-driver`'s dependency range, so npm installs one copy for
+both. `examples/pg-drizzle-rls` SHALL declare it in `devDependencies` at
+`^0.6.3`.
+
+`packages/pg-kysely` SHALL depend on `kysely-pglite-dialect` at `^1.5.0`,
+the first release whose peer range admits pglite 0.6.
+
+The root `package.json` SHALL NOT override `@electric-sql/pglite`.
+`package-lock.json` SHALL hold exactly one `@electric-sql/pglite` package
+entry, at `node_modules/@electric-sql/pglite`, on version `0.6.x`.
+
+#### Scenario: every pglite range in the family is ^0.6.3
+- **WHEN** the `package.json` of `pglite-driver`, `pg-kysely`, `pg-knex`, `pg-sequelize`, `pg-drizzle` and `examples/pg-drizzle-rls` are parsed
+- **THEN** `dependencies["@electric-sql/pglite"]` is `^0.6.3` for the first four, none of the four has it in `peerDependencies`, pg-drizzle has it at `^0.6.3` in both `peerDependencies` and `devDependencies`, and the example has it at `^0.6.3` in `devDependencies`
+
+#### Scenario: pg-drizzle's pglite peer equals pglite-driver's pglite dependency
+- **WHEN** both manifests are parsed
+- **THEN** `pg-drizzle`'s `peerDependencies["@electric-sql/pglite"]` is the same string as `pglite-driver`'s `dependencies["@electric-sql/pglite"]`
+
+#### Scenario: pg-kysely's dialect admits pglite 0.6
+- **WHEN** `packages/pg-kysely/package.json` is parsed
+- **THEN** `dependencies["kysely-pglite-dialect"]` is `^1.5.0`
+
+#### Scenario: the lockfile holds one pglite copy and the root does not override it
+- **WHEN** the root `package.json` and `package-lock.json` are parsed
+- **THEN** the root has no `overrides["@electric-sql/pglite"]`, and exactly one key of the lockfile's `packages` map ends in `node_modules/@electric-sql/pglite`, namely `node_modules/@electric-sql/pglite`, whose `version` starts with `0.6.`
+
+### Requirement: A handle runs PostgreSQL 19
+A handle from `createPgliteHandle()` SHALL run PostgreSQL major 19, and its
+default database SHALL be `postgres`. This pins the engine on purpose: a
+future pglite move that changes the Postgres major fails this requirement
+and has to be a deliberate change.
+
+#### Scenario: the engine is PostgreSQL 19 on database postgres
+- **WHEN** `createPgliteHandle()` is awaited and `maintenance.execute("select current_setting('server_version_num')::int / 10000 as major, current_database() as db")` runs
+- **THEN** it returns `{ rows: [{ major: 19, db: 'postgres' }] }`
+
+### Requirement: A data directory PGlite cannot start from fails with a version hint
+When `loadDataDir` is given and PGlite does not start from it (construction
+throws, or `waitReady` rejects), `createPgliteHandle` SHALL reject with an
+`Error` that:
+
+- has a `message` containing `@electric-sql/pglite <version>`, where
+  `<version>` is the `version` field of the `@electric-sql/pglite` package
+  the handle runs;
+- has a `message` containing the phrase `same PGlite version`, telling the
+  reader that the snapshot must be dumped by that pglite version with the
+  same `extensions`;
+- has PGlite's original error as its `cause`.
+
+When `loadDataDir` is `undefined`, a startup failure SHALL propagate
+unchanged, without wrapping.
+
+Each pg-* factory SHALL surface the same rejection, and SHALL NOT invoke
+`bootstrap` (pg-sequelize: `preBootstrap`, `models` sync or `bootstrap`).
+
+#### Scenario: an unloadable data directory rejects with the version hint
+- **WHEN** `createPgliteHandle({ loadDataDir: new Blob([]) })` is awaited
+- **THEN** it rejects with an `Error` whose `message` contains `@electric-sql/pglite ` followed by the `version` from the installed `@electric-sql/pglite/package.json`, and contains `same PGlite version`; and whose `cause` is an `Error` with message `PGlite failed to initialize properly`
+
+#### Scenario: without loadDataDir a startup failure is not wrapped
+- **WHEN** `createPgliteHandle({ extensions: { bad } })` is awaited, where `bad` is an extension whose `setup` rejects with `new Error('boom from extension setup')`
+- **THEN** it rejects with an `Error` whose `message` is exactly `boom from extension setup`, and whose message does not contain `same PGlite version`
+
+#### Scenario: each pg-* factory surfaces the hint without bootstrapping
+Applies to each of `createProbedDrizzleAdapter`, `createProbedKyselyAdapter`,
+`createProbedKnexAdapter` and `createProbedSequelizeAdapter`.
+- **WHEN** the factory is awaited with `loadDataDir: new Blob([])` and a `bootstrap` that counts its invocations
+- **THEN** it rejects with an `Error` whose `message` contains `same PGlite version`, and the bootstrap ran zero times
+
+### Requirement: pg-sequelize runs Sequelize on pg over PGlite's node-postgres connection
+`@hochgi/test-kit-pg-sequelize` SHALL connect both its probed and its
+maintenance Sequelize through `pg`'s `Client` over a connection from
+`createPgConfig` in `@electric-sql/pglite/node-postgres`, on the adapter's
+own PGlite instance. Each client Sequelize builds SHALL get its own
+connection, and ending a client SHALL NOT close the PGlite instance.
+
+The package SHALL depend on `pg` at `^8.23.1` in `dependencies`, and SHALL NOT
+depend on `@middle-management/pglite-pg-adapter`.
+
+Result values SHALL go through Sequelize's own type parsers, falling back to
+`pg.types` for every type Sequelize does not parse itself. That is what
+Sequelize does with `pg` in production. With default parsers:
+
+- `BIGINT` (`int8`) returns a string;
+- `INTEGER` returns a number;
+- `TIMESTAMPTZ` returns a `Date`;
+- `TEXT[]` returns an array of strings.
+
+A parser that the consumer registers on `pg.types` SHALL apply.
+
+What the probe records SHALL NOT change. Every statement the probed
+Sequelize sends through a client's `query` is a call, including:
+
+- `START TRANSACTION;`, `COMMIT;` and `ROLLBACK;`;
+- the connect-time `pg_type` range lookup;
+- `SHOW SERVER_VERSION`.
+
+Statements from the maintenance Sequelize are still not calls. A raw query
+holding several statements and no replacements SHALL succeed. Before this
+change it rejected with `cannot insert multiple commands into a prepared
+statement`.
+
+#### Scenario: pg-sequelize depends on pg, not on pglite-pg-adapter
+- **WHEN** `packages/pg-sequelize/package.json` is parsed
+- **THEN** `dependencies.pg` is `^8.23.1`, and neither `dependencies` nor `peerDependencies` contains `@middle-management/pglite-pg-adapter`
+
+#### Scenario: BIGINT is a string and INTEGER a number
+- **WHEN** a table with a `BIGINT` column holding `2` exists, and the SUT runs `select n, 2::int as i from …` through the probed `adapter` with `QueryTypes.SELECT`
+- **THEN** the row is `{ n: '2', i: 2 }`
+
+#### Scenario: TIMESTAMPTZ is a Date and TEXT[] an array
+- **WHEN** a row with a `TIMESTAMPTZ` column defaulting to `now()` and a `TEXT[]` column holding `ARRAY['a','b']` is selected through the probed `adapter`
+- **THEN** the timestamp value is an instance of `Date`, and the array value equals `['a', 'b']`
+
+#### Scenario: a parser registered on pg.types applies
+- **WHEN** the test registers `pg.types.setTypeParser(20, (v) => Number(v))` on the `pg` it imports, and selects the `BIGINT` column through the probed `adapter`
+- **THEN** the value is the number `2`; and once the test restores the default `int8` parser, the same select returns `'2'`
+
+#### Scenario: a managed transaction commits, and its control statements are calls
+- **WHEN** the SUT runs `adapter.transaction(async (t) => { insert 1; insert 2 })`, each insert passing `{ transaction: t }`
+- **THEN** both rows are visible afterwards, and `probe.calls` lists `START TRANSACTION;`, the two inserts and `COMMIT;`, in that order
+
+#### Scenario: a managed transaction that throws rolls back
+- **WHEN** the SUT's transaction callback inserts a row and then throws `new Error('boom')`
+- **THEN** `adapter.transaction(...)` rejects with `boom`, the row is not visible afterwards, and `probe.calls` includes `ROLLBACK;`
+
+#### Scenario: connect-time calls are unchanged
+- **WHEN** a fresh adapter runs its first application statement `select 1` through the probed `adapter`
+- **THEN** `probe.calls` holds, in order, a statement starting `WITH ranges AS` (the `pg_type` range lookup), then `SHOW SERVER_VERSION`, then `select 1`
+
+#### Scenario: a query after the pool reaps an idle client succeeds
+- **WHEN** the adapter has run one statement, then sits idle for 1500 ms (the pool's `idle` is 1000 ms), then runs `select 1::int as one` through the probed `adapter`
+- **THEN** the query resolves to `[{ one: 1 }]`
+
+#### Scenario: a raw multi-statement query without replacements succeeds
+- **WHEN** the SUT runs `adapter.query('select 1; select 2')` through the probed `adapter`
+- **THEN** the promise resolves, not rejects
+
+### Requirement: The family READMEs state the PGlite and Postgres versions
+Each of `packages/pglite-driver/README.md`, `packages/pg-drizzle/README.md`,
+`packages/pg-kysely/README.md`, `packages/pg-knex/README.md` and
+`packages/pg-sequelize/README.md` SHALL state that the package runs
+`@electric-sql/pglite` `^0.6.3`, that this is PostgreSQL 19, and that a
+`loadDataDir` snapshot must be rebuilt whenever the pglite version changes.
+
+`packages/pglite-driver/README.md` SHALL carry an "Upgrading to 3.0" section
+listing:
+
+1. PostgreSQL 17.5 → 19.0;
+2. the default database moving from `template1` to `postgres`;
+3. snapshots dumped by pglite 0.3 must be rebuilt, and an unloadable data
+   directory now rejects with the version hint;
+4. extension objects outside `@electric-sql/pglite/contrib/*` now come
+   from separate npm packages.
+
+The four pg-* READMEs SHALL link to that section.
+
+`packages/pg-drizzle/README.md`'s Install section SHALL give the pglite peer
+as `^0.6.3`.
+
+`packages/pg-sequelize/README.md` SHALL:
+
+- describe the connection path as Sequelize → `pg` `Client` → PGlite's
+  `@electric-sql/pglite/node-postgres` connection;
+- not mention `pglite-pg-adapter`;
+- state that `BIGINT` values come back as strings, as `pg` returns them,
+  with `pg.types.setTypeParser(20, …)` as the way to change that;
+- state that raw multi-statement queries without replacements work.
+
+#### Scenario: every family README states the versions
+- **WHEN** each of the five READMEs is read
+- **THEN** it contains `^0.6.3` and `PostgreSQL 19`
+
+#### Scenario: pglite-driver's README carries the upgrade notes
+- **WHEN** `packages/pglite-driver/README.md` is read
+- **THEN** it has a heading containing `Upgrading to 3.0`, and that section mentions `template1`, `postgres`, `loadDataDir` and `contrib`
+
+#### Scenario: the four pg-* READMEs link to the upgrade notes
+- **WHEN** each pg-* README is read
+- **THEN** it contains a link whose target includes `pglite-driver/README.md`
+
+#### Scenario: pg-drizzle's Install names the 0.6 peer
+- **WHEN** the Install section of `packages/pg-drizzle/README.md` is read
+- **THEN** it names `@electric-sql/pglite` with `^0.6.3`, and the README does not contain `^0.3.2`
+
+#### Scenario: pg-sequelize's README describes the node-postgres path
+- **WHEN** `packages/pg-sequelize/README.md` is read
+- **THEN** it contains `@electric-sql/pglite/node-postgres` and `setTypeParser`, and does not contain `pglite-pg-adapter`
+
+### Requirement: APPENDIX names pg-sequelize's adapter correctly (docs-truth.md)
+`APPENDIX.md` SHALL describe the chosen Sequelize path as `pg` over
+`@electric-sql/pglite/node-postgres` through `dialectModule`, and SHALL NOT
+contain `pglite-pg-adapter`.
+
+#### Scenario: APPENDIX names the node-postgres path
+- **WHEN** `APPENDIX.md` is read
+- **THEN** it contains `@electric-sql/pglite/node-postgres` and does not contain `pglite-pg-adapter`
+
+### Requirement: Every workspace package is on its family's major (core-public-api.md)
+The five PGlite-family packages (`pglite-driver`, `pg-drizzle`, `pg-kysely`,
+`pg-knex` and `pg-sequelize`) SHALL declare a version on major `3`. The
+other nine workspace packages under `packages/` SHALL declare a version on
+major `2`. No package SHALL be on `1.x`. The requirement is the **major
+digit**, not an exact patch.
+
+Each package bumps its own patch in the PR that changes it, so manifests
+drift apart within a major. The PGlite family moved to 3 together (P15)
+because pglite 0.6 changes the database engine and the public `PGlite` type
+for all five at once. Core stays on 2: any 2.x still satisfies the `^2.0.0`
+peer range every sibling declares, the pg-* packages included.
+
+**Do not pin an exact version string in a spec or a test.** CI moves the
+patch out from under it, and main goes red on the next merge.
+
+#### Scenario: manifests are on their family's major
+- **WHEN** every `packages/*/package.json` is parsed
+- **THEN** there are 14, each `version` is a valid `x.y.z`, the five PGlite-family packages are on major `3`, the other nine are on major `2`, and none is on `1.x`
+
+## MODIFIED Requirements
+
+### Requirement: Core is a peer dependency of every sibling that needs it (core-public-api.md)
+Every package under `packages/` that requires `@hochgi/test-kit` SHALL declare
+it in `peerDependencies`, floored at the lowest minor whose surface the package
+or its documented usage needs, and SHALL NOT declare it in `dependencies`.
+Today that is `^2.1.0` for `s3` (its README attaches `serveS3`, which needs
+2.1's `attach`) and `^2.0.0` for the other 11. Rung (GH-33): user decision;
+the floor rule follows the sibling-range precedent below.
+
+This applies to the 12 packages that consume core: `bull`, `kafka`, `mock`,
+`mysql`, `pg-drizzle`, `pg-knex`, `pg-kysely`, `pg-sequelize`, `redis`, `s3`,
+`sql`, `sqs`.
+`pglite-driver` does not consume core and SHALL NOT gain a dependency on it.
+
+Sibling-to-sibling workspace dependencies (`@hochgi/test-kit-sql`,
+`@hochgi/test-kit-pglite-driver`) SHALL be caret ranges on the sibling's
+current major, floored at the lowest minor whose surface the dependent package
+uses, and SHALL remain in `dependencies`. Today that is `@hochgi/test-kit-sql`
+at `^2.0.0`, and `@hochgi/test-kit-pglite-driver` at `^3.0.0` (P15: the
+driver's major moved with pglite 0.6; the four pg-* packages need its
+pglite 0.6 handle). They are safe in `dependencies` because core is a peer of
+`sql`, so no nested core can appear beneath it.
+
+`examples/grpc-client` and `examples/pg-drizzle-rls` are private workspace
+**consumers**, not plugins, and each
+correctly keeps `@hochgi/test-kit` in `dependencies` at `^2.0.0`.
+
+**Why peer, not dependency.** A plugin family that must share one core instance
+is the textbook peer case. With core in `dependencies` at `^1.x`, a consumer
+taking core 2.x got *two* copies installed — 2.x at top level and a nested 1.x
+under each sibling — with no npm error, because `^1.x` was satisfied by the
+nested copy. Two Rig implementations in one process share no probe registry, so a
+`Rig` handed to a sibling factory bound to the other copy fails silently.
+
+#### Scenario: core is a peer, never a direct dependency
+- **WHEN** each `packages/*/package.json` is parsed
+- **THEN** no `dependencies` map contains `@hochgi/test-kit`, `packages/s3`
+  has `peerDependencies["@hochgi/test-kit"]` equal to `^2.1.0`, and each of
+  the other 11 consuming packages has it equal to `^2.0.0`
+
+#### Scenario: the workspace copy is still linked after a clean install
+- **WHEN** `node_modules` is removed and `npm install` is run from the repo root
+- **THEN** no nested `packages/*/node_modules/@hochgi/test-kit` is
+  materialized; every consumer resolves through the root symlink into
+  `packages/core`
+
+#### Scenario: internal sibling ranges are floored at the minor in use
+- **WHEN** each `packages/*/package.json` is parsed
+- **THEN** every `@hochgi/test-kit-sql` range is `^2.0.0`, every `@hochgi/test-kit-pglite-driver` range is `^3.0.0`, and neither appears in `peerDependencies`
+
+### Requirement: Package and factory shape (pg-drizzle.md)
+The repository SHALL contain a published package
+`@hochgi/test-kit-pg-drizzle` at `packages/pg-drizzle/`, on major `3`, that
+exports `createProbedDrizzleAdapter`, the types
+`CreateProbedDrizzleAdapterOptions<TSchema>` and
+`ProbedDrizzleAdapter<TSchema>`, and re-exports `QueryCall`,
+`QueryPendingCall`, `QueryProbe` and `SqlDriver` from
+`@hochgi/test-kit-sql` (as `pg-kysely` does).
+
+`createProbedDrizzleAdapter(options)` SHALL accept
+`{ harness, schema?, bootstrap, role?, extensions?, loadDataDir?, defaultTimeout? }`
+where `bootstrap: (db: PgliteDatabase<TSchema>) => Promise<void>` and
+`loadDataDir: Blob | File`, and resolve to a
+`ProbedAdapterWithLifecycle<PgliteDatabase<TSchema>, QueryProbe>` that also
+carries `seed(table, rows)`, `pglite: PgliteHandle` and
+`notifications: PgliteHandle['notifications']`. When `schema` is given, the
+`adapter` SHALL support Drizzle's relational `db.query.<table>` API for it.
+
+`drizzle-orm` SHALL be a peer dependency ranged `>=0.30.6 <1`, and
+`@electric-sql/pglite` a peer dependency ranged `^0.6.3` (equal to
+`pglite-driver`'s dependency range; see "The PGlite family resolves one
+pglite 0.6 copy" in `pglite-driver.md`). `@hochgi/test-kit` SHALL be a peer
+at `^2.0.0`; `@hochgi/test-kit-sql` SHALL be a dependency at `^2.0.0` and
+`@hochgi/test-kit-pglite-driver` a dependency at `^3.0.0`.
+
+#### Scenario: factory resolves to the documented handle
+- **WHEN** `createProbedDrizzleAdapter({ harness: rig, bootstrap })` is awaited
+- **THEN** the result has `adapter`, `probe` (with `sql`, `filter`, `calls`,
+  `expect`), `seed`, `reset`, `close`, `pglite` and `notifications`, and
+  `notifications` is the same object as `pglite.notifications`
+
+## REMOVED Requirements
+
+### Requirement: Every workspace package is on major version 2 (core-public-api.md)
+Replaced by "Every workspace package is on its family's major" (ADDED
+above): the five PGlite-family packages move to major 3.
+
+## Flow
+
+```mermaid
+sequenceDiagram
+    participant SUT
+    participant S as Sequelize (probed)
+    participant C as ProbedClient (pg.Client)
+    participant R as Probe root
+    participant N as node-postgres connection (createPgConfig)
+    participant P as PGlite 0.6 (PostgreSQL 19)
+    Note over S,C: Sequelize's pool builds a client #59; it gets a fresh N on the same P
+    SUT->>S: adapter.query(sql) / transaction(...)
+    S->>C: query(sql, values?, callback)
+    C->>R: recordCall({ sql, parameters })
+    R-->>C: forward (default rule)
+    C->>N: pg protocol messages (parse/bind/execute, or simple query)
+    N->>P: execProtocolStream(message)
+    P-->>N: backend messages
+    N-->>C: rows (text), parsed by Sequelize parsers, then pg.types
+    C-->>S: result
+    S-->>SUT: rows (BIGINT as string)
+```
+
+`createPgliteHandle` with `loadDataDir`: `new PGlite({ loadDataDir })`, then
+`await waitReady`. If either fails, it rejects with
+`Error('… @electric-sql/pglite <version> … same PGlite version …', { cause })`,
+and the pg-* factory rejects before any bootstrap.
+
+## Decisions (rung recorded)
+
+| Decision | Outcome | Rung |
+| --- | --- | --- |
+| Target range | `^0.6.3` everywhere. The floor is the version verified; 0.6.2 also fixed rollback handles and the `dumpDataDir` checkpoint | Requested (P15, user-approved 2026-12-22) |
+| pglite as peer or dependency | Regular dependency in pglite-driver, pg-kysely, pg-knex and pg-sequelize; pg-drizzle keeps its existing peer, equal to the driver's range | Asked (user, 2026-12-22) |
+| `pg` as peer or dependency | Regular dependency, `^8.23.1`: the version CI resolves. Type parsers live in `pg-types`, which a second `pg` copy shares | Asked (user, 2026-12-22) + source (pg ≥ 8.16 pins `pg-types` 2.2.0) |
+| pg-sequelize adapter | `pg.Client` over `createPgConfig(pglite).connection`, a fresh connection per client | Asked (user chose S1, 2026-12-21) + source (spike branch `spike/p15-pg-sequelize-node-postgres`) |
+| Versions | All five to 3.0.0; core and the other eight unchanged; pg-* stay on core `^2.0.0` | Requested (P15 §4, user-approved) |
+| Family major rule | Five on major 3, nine on major 2 (REMOVED + ADDED in core-public-api.md) | Requested (P15) + source (`packages/core/test/unit/package-graph.test.ts` enforces major 2 today) |
+| Probe-visible calls in pg-sequelize | Unchanged: `START TRANSACTION;`, `COMMIT;`, `ROLLBACK;` and both connect-time statements are calls, as before | Source (baseline run on 0.3.16 with the old adapter on 2026-12-22 recorded the identical call list as the spike) |
+| `BIGINT` in pg-sequelize | Returns a string (was a number) | Source (Sequelize 6.37.8: postgres `BIGINT` has no own `parse`, so it falls back to `pg.types`; baseline returned `1`/`2`, spike `'1'`/`'2'`) |
+| Multi-statement raw queries in pg-sequelize | Now succeed (baseline: `cannot insert multiple commands into a prepared statement`) | Source (baseline vs spike) |
+| `PGLITE_SAFE_OPTIONS`, `syncModels`'s `showIndex` stub | Kept unchanged; proving them dead is deferred | Requested scope (P15 lists them as open; nothing requests removal) |
+| Version-hint error | Only when `loadDataDir` is set; message names the installed pglite version and `same PGlite version`; `cause` is the original | Requested (P15 mitigation 2, user-approved) + source (0.6.3 experiment: an empty `Blob` and a 0.3.16 dump both reject with `PGlite failed to initialize properly`) |
+| Fixture for an unloadable data dir | `new Blob([])` | Source (0.6.3 experiment: it rejects cleanly; a random-bytes `Blob` also throws an uncaught zlib error that kills the process) |
+| Startup failure without `loadDataDir` | Propagates unchanged | Source (0.6.3 experiment: an extension whose `setup` throws rejects `waitReady` with that error) |
+| PG 19 pinned by a test | Yes, so drift is a deliberate change | Requested (P15: make Postgres drift visible) |
+| README version statements | Five READMEs; upgrade notes in pglite-driver's README | Requested (P15 mitigation 1) |
+| Lockfile | One copy; regenerating needs `npm dedupe`, because a plain install keeps a stale root 0.3.16 pinned by drizzle-orm's optional peer | Source (spike) |
+| pg-drizzle "Parked call vs SUT timeout" row (cites a 0.3.16 experiment) | Still holds: "a timeout thrown inside the transaction frees PGlite" is green on 0.6.3. The "outside the callback" half stays README-only | Source (pg-drizzle suite on 0.6.3, spike) |
+
+Doc/code discrepancy noted: `APPENDIX.md` says Sequelize has "No native
+adapter. No community adapter." pglite has shipped first-party node-postgres
+support since 0.5.13, so that row is stale. It is updated by "APPENDIX names
+pg-sequelize's adapter correctly".
+
+## Out of scope (deferred)
+
+| Item | Consequence of deferring |
+| --- | --- |
+| pglite as a peer of every package | A consumer whose own pglite is outside `^0.6.3` gets a second copy. The failure modes are loud (a snapshot throws, a `PGlite` type mismatch fails to compile) |
+| A pglite range across several minors (choosing the Postgres major) | Every consumer runs PostgreSQL 19. npm `overrides` is an unsupported escape hatch |
+| Removing `PGLITE_SAFE_OPTIONS` or the `showIndex` stub | Both stay, possibly dead code |
+| A random-bytes `Blob` crashing PGlite 0.6.3 with an uncaught zlib error | A corrupt, non-empty snapshot can kill the test worker, not just reject. This is PGlite's bug, worth reporting upstream |
+| Detecting an extension mismatch at load | A snapshot whose extensions are missing at load starts normally (verified); the failure surfaces at first use |
+| Startup cost (median ~230 ms → ~330 ms per instance) | No performance assertion. The pglite projects already allow 60 s per test and hook |
+| A `pg` floor below `^8.23.1` | Consumers on an older `pg` get a nested copy, which still shares `pg-types` |
+| A CI matrix across `pg` or pglite versions | Only the lockfile versions are exercised |
+| `pgliteTypes` and the rest of pg-kysely's surface | Unchanged |
+| Sequelize v7 | Unchanged: `dialectModule` is still the seam |
+
+## Acceptance mapping
+
+1. `packages/core/test/unit/package-graph.test.ts`:
+   - "manifests are on their family's major", replacing "all manifests are
+     on major 2";
+   - the MODIFIED sibling-range scenario (`^3.0.0` for
+     `@hochgi/test-kit-pglite-driver`);
+   - the four "PGlite family resolves one pglite 0.6 copy" scenarios
+     (manifests, root `package.json`, `package-lock.json`);
+   - "pg-sequelize depends on pg, not on pglite-pg-adapter".
+
+   It asserts on parsed JSON only.
+2. `packages/pglite-driver/test/integration/*.test.ts`:
+   - "the engine is PostgreSQL 19 on database postgres";
+   - "an unloadable data directory rejects with the version hint";
+   - "without loadDataDir a startup failure is not wrapped".
+
+   These assert on the handle's `maintenance.execute` and on the rejection
+   (`message`, `cause`). The expected version is read from the installed
+   `@electric-sql/pglite/package.json` by the test.
+3. `packages/pg-{drizzle,kysely,knex,sequelize}/test/integration/load-data-dir.test.ts`:
+   "each pg-* factory surfaces the hint without bootstrapping". It asserts
+   on the factory's rejection and the bootstrap counter.
+4. `packages/pg-sequelize/test/integration/node-postgres.test.ts` (new): the
+   seven behaviour scenarios of the pg-sequelize requirement. It asserts on
+   the probed `adapter`'s results and on `probe.calls`. Also, in
+   `packages/pg-sequelize/test/integration/probe.test.ts`, "filters by JSONB
+   text extraction with integer cast" now expects `customer_id` to be `'2'`
+   (`BIGINT`).
+5. `test/docs-truth/docs-truth.test.ts`: the five README scenarios and the
+   APPENDIX scenario.
+6. pg-drizzle's MODIFIED "Package and factory shape": its ranges are
+   covered by items 1 and 3, and its existing factory-shape test stays.
