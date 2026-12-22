@@ -513,8 +513,16 @@ factory SHALL dispose the handle and reject with the bootstrap error.
 - **THEN** `rig.close()` resolves within 5 s; the first transaction rejects with an error that is, or has as its `cause`, the `pg-drizzle: closed while this call was pending` `Error`; and the second rejects with an error that is, or has as its `cause`, core's `Harness is closed.` `Error`
 
 #### Scenario: a statement PGlite is running at close settles with its result
-- **WHEN** the SUT starts `` adapter.execute(sql`select 1 as one`) `` under the default forward rule, and the test calls `rig.close()` without awaiting the execute first
+- **WHEN** the SUT starts `` adapter.execute(sql`select 1 as one`) `` under the default forward rule, the test waits until the call is recorded and, while PGlite has not finished it, calls `rig.close()`
 - **THEN** `rig.close()` resolves, and the execute resolves with rows `[{ one: 1 }]`
+
+#### Scenario: a statement PGlite is running inside a transaction at close settles with its result
+- **WHEN** the SUT starts `` adapter.transaction((tx) => tx.execute(sql`select 1 as one`)) `` under the default forward rule, the test waits until the call is recorded, and then calls `rig.close()`
+- **THEN** `rig.close()` resolves, and the transaction resolves with rows `[{ one: 1 }]`
+
+#### Scenario: close rejects an unsettled waiter
+- **WHEN** the test starts `db.probe.sql('select 42').expect.atLeast(1, { within: seconds(30) })` without awaiting it, and then calls `rig.close()`
+- **THEN** `rig.close()` resolves, and the waiter rejects with `Harness closed with 1 unsettled waiter(s).`
 
 #### Scenario: bootstrap failure disposes and rethrows
 - **WHEN** `bootstrap` captures the PGlite instance it is handed (`db.$client`) and then rejects with `Error('boom')`
@@ -653,7 +661,7 @@ pg-sequelize's adapter correctly".
    APPENDIX scenario.
 6. pg-drizzle's MODIFIED "Package and factory shape": its ranges are
    covered by items 1 and 3, and its existing factory-shape test stays.
-7. pg-drizzle's MODIFIED "Lifecycle": the four new close scenarios, in
+7. pg-drizzle's MODIFIED "Lifecycle": the six new close scenarios, in
    `packages/pg-drizzle/test/integration/` next to the existing lifecycle
    tests. They assert on `rig.close()` settling within a bound, on the SUT
    promise's rejection (or its `cause`), and on `pglite.pglite.closed`. The
