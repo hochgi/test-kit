@@ -970,14 +970,38 @@ describe('Requirement: The family READMEs state the PGlite and Postgres versions
         );
     });
 
-    // Scenario added to the delta after phase 4. Whole words, so `UPDATE`
-    // does not count as `DATE`.
+    // Scenario added to the delta after phase 4, and extended after phase 5
+    // (the "Changes from 2.x" terms). Whole words, so `UPDATE` does not count
+    // as `DATE`, and `binding` does not count as `bind`.
     it("Scenario: pg-sequelize's README lists the other result-type changes", () => {
         const readme = packageReadme('pg-sequelize');
         const missing = ['NUMERIC', 'DATE', 'INTERVAL', 'BYTEA', '00123'].filter(
             (term) => !new RegExp(`\\b${term}\\b`).test(readme),
         );
         expect(missing, 'result-type terms packages/pg-sequelize/README.md lacks').toEqual([]);
+        const changes = sectionUnderHeadingContaining(readme, 'Changes from 2.x');
+        expect(changes, 'packages/pg-sequelize/README.md must have a "Changes from 2.x" heading').not.toEqual('');
+        const missingFromChanges = ['bind', 'local time'].filter((term) => !new RegExp(`\\b${term}\\b`).test(changes));
+        expect(missingFromChanges, 'terms the "Changes from 2.x" section lacks').toEqual([]);
+    });
+
+    // Scenario added to the delta after phase 5 (upgrade-notes items 5 and 6).
+    it('Scenario: the upgrade notes name the transaction changes', () => {
+        const upgrade = sectionUnderHeadingContaining(packageReadme('pglite-driver'), 'Upgrading to 3.0');
+        expect(upgrade, 'packages/pglite-driver/README.md must have an "Upgrading to 3.0" heading').not.toEqual('');
+        // A swallowed failure now rejects; close() now waits for an open transaction.
+        const missing = ['rolled back instead of committed', 'close()'].filter((phrase) => !upgrade.includes(phrase));
+        expect(missing, 'transaction-change phrases the "Upgrading to 3.0" section lacks').toEqual([]);
+    });
+
+    // Scenario added to the delta after phase 5. The README names `rig.close()`
+    // elsewhere too, so only the limitation's own section counts.
+    it("Scenario: pg-drizzle's README says rig.close() waits for a held transaction", () => {
+        const section = sectionUnderHeadingContaining(packageReadme('pg-drizzle'), 'one transaction at a time');
+        expect(section, 'packages/pg-drizzle/README.md must have a "one transaction at a time" heading').not.toEqual(
+            '',
+        );
+        expect(section, 'the "one transaction at a time" section names rig.close()').toContain('rig.close()');
     });
 });
 
