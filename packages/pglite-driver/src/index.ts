@@ -5,7 +5,12 @@
  * lifecycle helper". This package is published; pg-* packages depend on it
  * directly.
  */
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import { PGlite, type PGliteOptions } from '@electric-sql/pglite';
+
+const PGLITE = '@electric-sql/pglite';
 
 /**
  * Narrow façade over PGlite's LISTEN/NOTIFY surface. Exposed so consumers
@@ -98,9 +103,55 @@ function toPgliteOptions(options?: CreatePgliteHandleOptions): PGliteOptions | u
     return Object.keys(pgliteOptions).length > 0 ? pgliteOptions : undefined;
 }
 
+/**
+ * The `version` of the `@electric-sql/pglite` copy this module imports.
+ * pglite's `exports` map does not expose `./package.json`, so resolve its
+ * entry point from here and walk up to the first `package.json` that names
+ * it. Node resolves a bare specifier through that package's root, so the walk
+ * ends there; it only reaches the filesystem root if something other than
+ * Node's resolver placed the entry, and then the version is unknown rather
+ * than an error that would hide PGlite's own.
+ */
+function installedPgliteVersion(): string {
+    const entry = createRequire(import.meta.url).resolve(PGLITE);
+    for (let dir = path.dirname(entry); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+        const manifest = path.join(dir, 'package.json');
+        const parsed = existsSync(manifest)
+            ? (JSON.parse(readFileSync(manifest, 'utf8')) as { name?: unknown; version?: unknown })
+            : {};
+        if (parsed.name === PGLITE && typeof parsed.version === 'string') {
+            return parsed.version;
+        }
+    }
+    return 'of unknown version';
+}
+
+/**
+ * Start PGlite and wait until it is ready. A data directory only loads into
+ * the PGlite version (and `extensions`) that dumped it, and PGlite's own error
+ * does not say so: with `loadDataDir` given, a startup failure is rethrown
+ * with that hint and the original as `cause`. Without it, the failure
+ * propagates unchanged.
+ */
+async function startPglite(options?: CreatePgliteHandleOptions): Promise<PGlite> {
+    try {
+        const pglite = new PGlite(toPgliteOptions(options));
+        await pglite.waitReady;
+        return pglite;
+    } catch (err) {
+        if (options?.loadDataDir === undefined) {
+            throw err;
+        }
+        throw new Error(
+            `PGlite could not start from loadDataDir. This handle runs ${PGLITE} ${installedPgliteVersion()}; ` +
+                'a data directory must be dumped by the same PGlite version, with the same extensions.',
+            { cause: err },
+        );
+    }
+}
+
 export async function createPgliteHandle(options?: CreatePgliteHandleOptions): Promise<PgliteHandle> {
-    const pglite = new PGlite(toPgliteOptions(options));
-    await pglite.waitReady;
+    const pglite = await startPglite(options);
 
     const maintenance: PgliteHandle['maintenance'] = {
         async execute(sql, parameters) {
