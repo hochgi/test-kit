@@ -263,7 +263,11 @@ If your component's timeout fires inside the transaction callback (so the
 callback throws), the transaction rolls back and PGlite is free for the
 next request even though the timed-out call is still pending in the probe.
 A timeout raced outside the transaction does not free it: the transaction
-holds PGlite until the call is settled.
+holds PGlite until the call is settled. `rig.close()` waits for that
+transaction too, because PGlite 0.6's `close()` waits for open
+transactions and `rig.close()` does not settle pending calls. Settle the
+call before `rig.close()`, for example with `db.probe.drainAndForward()`,
+or teardown waits until the hook timeout.
 
 Cross-transaction race tests need a multi-connection backing, which this
 package does not provide.

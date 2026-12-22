@@ -20,8 +20,9 @@ This package runs `@electric-sql/pglite` `^0.6.3`, which is PostgreSQL 19,
 and depends on `pg` `^8.23.1`. Upgrading from 2.x? pglite 0.6 changes the
 engine, the default database and the snapshot format; see
 [Upgrading to 3.0](../pglite-driver/README.md#upgrading-to-30). 3.0 also
-returns values as `pg` does, so `BIGINT`, `NUMERIC`, digit-only `TEXT`,
-`DATE`, `INTERVAL`, range and `BYTEA` values come back differently; see
+serialises `bind` values and returns results as `pg` does, so `Date`
+parameters into `timestamp` columns, and `BIGINT`, `NUMERIC`, digit-only
+`TEXT`, `DATE`, `INTERVAL`, range and `BYTEA` results, change; see
 [Changes from 2.x](#changes-from-2x).
 
 If your test runner needs an ESM dynamic-import flag (Jest), set:
@@ -216,13 +217,23 @@ import pg from "pg";
 pg.types.setTypeParser(20, (value) => Number(value)); // 20 is the int8 oid
 ```
 
-### Changes from 2.x
+## Changes from 2.x
 
-2.x turned every string that looked like a number (digits, with an
-optional `-` and decimal part, such as `'00123'` or `'12.50'`) into a
-number, whatever the column type, and passed PGlite's own parsed values
-through for the rest.
-3.0 returns what `pg` returns, as listed above, so these values change:
+2.x ran each statement through `pglite.query`. 3.0 runs it through `pg`, so
+parameters and results behave as they do with `pg` against a production
+Postgres.
+
+**Parameters.** `bind` values are serialised by `pg`. A JS `Date` bound
+into a `timestamp` (without time zone) column is written in the test
+process's local time, as `pg` does in production; 2.x wrote it in UTC.
+`timestamptz` columns, and values passed as `replacements` (which
+Sequelize inlines itself), are unchanged.
+
+**Results.** 2.x turned every string that looked like a number (digits,
+with an optional `-` and decimal part, such as `'00123'` or `'12.50'`) into
+a number, whatever the column type, and passed PGlite's own parsed values
+through for the rest. 3.0 returns what `pg` returns, as listed under
+[Result types](#result-types), so these values change:
 
 - `BIGINT` and `NUMERIC` (`DECIMAL`) values are strings, not numbers;
 - a `TEXT` value made only of digits stays a string and keeps its leading

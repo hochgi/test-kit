@@ -572,7 +572,8 @@ pg-sequelize's adapter correctly".
    - "an unloadable data directory rejects with the version hint";
    - "without loadDataDir a startup failure is not wrapped";
    - "with no options at all a startup failure is not wrapped" and "an
-     unknown pglite version still yields the hint", in a unit test that
+     unknown pglite version still yields the hint", in
+     `packages/pglite-driver/test/unit/startup-failure.test.ts`, which
      replaces `@electric-sql/pglite` or `node:module` (`vi.mock`).
 
    These assert on the handle's `maintenance.execute` and on the rejection

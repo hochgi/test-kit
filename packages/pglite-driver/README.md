@@ -67,3 +67,15 @@ packages moved to 3.0 with it, for the same reasons:
 5. **`PgliteHandle.pglite` is pglite 0.6's `PGlite`.** A value your own
    code types as `PGlite` must come from the same `@electric-sql/pglite`
    0.6 copy.
+6. **A transaction that swallowed a failed statement now rejects.** In
+   `PgliteHandle.pglite.transaction(...)`, and so in pg-drizzle's
+   `adapter.transaction(...)`, a callback that catches a failed statement
+   and returns normally rejects with
+   `Transaction was rolled back instead of committed`. On 0.3 it resolved. The rows roll back either way, as
+   Postgres aborts a transaction after any failed statement. To recover
+   inside a transaction, run the statement that may fail in a savepoint (a
+   nested transaction).
+7. **`close()` waits for an open transaction.** PGlite 0.6's `close()`
+   waits until every transaction has ended, so a transaction whose callback
+   never finishes keeps `close()`, and the `rig.close()` that calls it,
+   pending. On 0.3 it closed anyway.
