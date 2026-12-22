@@ -969,6 +969,16 @@ describe('Requirement: The family READMEs state the PGlite and Postgres versions
             /multi-statement|multiple statements/i,
         );
     });
+
+    // Scenario added to the delta after phase 4. Whole words, so `UPDATE`
+    // does not count as `DATE`.
+    it("Scenario: pg-sequelize's README lists the other result-type changes", () => {
+        const readme = packageReadme('pg-sequelize');
+        const missing = ['NUMERIC', 'DATE', 'INTERVAL', 'BYTEA', '00123'].filter(
+            (term) => !new RegExp(`\\b${term}\\b`).test(readme),
+        );
+        expect(missing, 'result-type terms packages/pg-sequelize/README.md lacks').toEqual([]);
+    });
 });
 
 describe("Requirement: APPENDIX names pg-sequelize's adapter correctly", () => {
