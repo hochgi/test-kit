@@ -36,9 +36,10 @@ Why it is breaking, for consumers:
   statement and returns now rejects with `Transaction was rolled back
   instead of committed` (it resolved on 0.3; the rows roll back either way).
   `PgliteHandle.close()` now waits for an open transaction. pg-drizzle's
-  `close()` therefore rejects every call still pending in its probe first,
-  so a transaction such a call holds open rolls back and `rig.close()`
-  completes (on 2.x the pending calls were left unsettled).
+  `close()` therefore stops its probe and rejects the calls held inside a
+  transaction first, so the transaction rolls back and `rig.close()`
+  completes (on 2.x those calls were left unsettled). A statement that
+  reaches the probe after `close()` starts rejects with `Harness is closed.`.
 - **pg-sequelize parameters:** `bind` values are serialised by `pg`, as in
   production. A JS `Date` bound into a `timestamp` (without time zone) column
   is written in the process's local time; 2.x wrote it in UTC.
@@ -299,9 +300,11 @@ listing:
 The four pg-* READMEs SHALL link to that section.
 
 `packages/pg-drizzle/README.md` SHALL state, where it describes a timeout
-raced outside the transaction, that `rig.close()` rejects calls still
-pending (naming the error message), so the transaction they hold rolls back
-and close completes.
+raced outside the transaction, that `rig.close()` rejects the calls held inside
+a transaction (naming the error message), so the transaction rolls back and
+close completes; that a call held outside a transaction stays unsettled;
+and that a SUT promise nothing handles then surfaces as an unhandled
+rejection.
 
 `packages/pg-drizzle/README.md`'s Install section SHALL give the pglite peer
 as `^0.6.3`.
@@ -470,13 +473,24 @@ at `^2.0.0`; `@hochgi/test-kit-sql` SHALL be a dependency at `^2.0.0` and
 ### Requirement: Lifecycle (pg-drizzle.md)
 `reset()` SHALL drop all user tables in the `public` schema then re-run
 `bootstrap`, whether or not the adapter was created with `loadDataDir`
-(it never restores the snapshot). `close()` SHALL first reject every call
-still pending in the adapter's probe with an `Error` whose message is
-`pg-drizzle: closed while this call was pending`, and SHALL then dispose the
-PGlite handle. A transaction that a pending call holds open therefore rolls
-back, and `close()` (and so `rig.close()`) completes instead of waiting for
-it. When `bootstrap` throws during construction, the factory SHALL dispose
-the handle and reject with the bootstrap error.
+(it never restores the snapshot). `close()` SHALL, in order:
+
+1. stop the adapter's probe, as the adapters that dispose their probe at
+   close do: a statement that reaches the probe afterwards SHALL reject
+   with core's `Harness is closed.`, and a waiter still unsettled SHALL
+   reject with core's `Harness closed with <n> unsettled waiter(s).`;
+2. reject every call held inside a transaction (recorded through a
+   transaction's client, and neither settled nor forwarded yet) with an
+   `Error` whose message is `pg-drizzle: closed while this call was
+   pending`;
+3. dispose the PGlite handle.
+
+A transaction that a held call keeps open therefore rolls back, and so does
+one queued behind it, and `close()` (and so `rig.close()`) completes
+instead of waiting for them. A call held outside a transaction SHALL stay
+unsettled, as before. A statement PGlite is already running SHALL settle
+with its own result. When `bootstrap` throws during construction, the
+factory SHALL dispose the handle and reject with the bootstrap error.
 
 #### Scenario: reset empties tables and re-bootstraps
 - **WHEN** rows are seeded and `rig.reset()` is awaited
@@ -490,9 +504,17 @@ the handle and reject with the bootstrap error.
 - **WHEN** a rule parks a select inside the SUT's `adapter.transaction(...)`, the test waits until the call is recorded, and then calls `rig.close()` without settling it
 - **THEN** `rig.close()` resolves within 5 s (the test fails, not hangs, past that); the SUT's `adapter.transaction(...)` rejects with an error that is, or has as its `cause`, an `Error` with message `pg-drizzle: closed while this call was pending`; and `pglite.pglite.closed` is `true`
 
-#### Scenario: close rejects a pending call outside a transaction
+#### Scenario: close leaves a pending call outside a transaction unsettled
 - **WHEN** a rule parks the SUT's plain `` adapter.execute(sql`select 1`) ``, the test waits until the call is recorded, and then calls `rig.close()`
-- **THEN** `rig.close()` resolves, and the SUT's `execute` rejects with an error that is, or has as its `cause`, an `Error` with message `pg-drizzle: closed while this call was pending`
+- **THEN** `rig.close()` resolves within 5 s, and the SUT's `execute` has neither resolved nor rejected 500 ms later
+
+#### Scenario: a transaction queued behind a held one does not keep close pending
+- **WHEN** `db.probe.sql(/from "items"/).always().park()` is set, the SUT starts two `adapter.transaction(...)` calls at once that each select from `items`, the test waits until the first select is recorded, and then calls `rig.close()`
+- **THEN** `rig.close()` resolves within 5 s; the first transaction rejects with an error that is, or has as its `cause`, the `pg-drizzle: closed while this call was pending` `Error`; and the second rejects with an error that is, or has as its `cause`, core's `Harness is closed.` `Error`
+
+#### Scenario: a statement PGlite is running at close settles with its result
+- **WHEN** the SUT starts `` adapter.execute(sql`select 1 as one`) `` under the default forward rule, and the test calls `rig.close()` without awaiting the execute first
+- **THEN** `rig.close()` resolves, and the execute resolves with rows `[{ one: 1 }]`
 
 #### Scenario: bootstrap failure disposes and rethrows
 - **WHEN** `bootstrap` captures the PGlite instance it is handed (`db.$client`) and then rejects with `Error('boom')`
@@ -550,7 +572,7 @@ and the pg-* factory rejects before any bootstrap.
 | Overlapping statements in pg-sequelize | Each settles with its own result; a pending call does not hold up the maintenance path. pglite 0.6.4's node-postgres connection sends each protocol message as its own `execProtocolStream`, outside PGlite's query lock, so two clients (or a client and `pglite.query`) interleave in PGlite's one session. 2.x ran each statement as one `pglite.query`, which the lock serialises. `seed` and `reset()` both run on the maintenance Sequelize, so each overlap scenario is two clients. The scenarios start from a connected probed Sequelize: on a fresh adapter the first probed statement waits for its connect-time calls, so nothing overlaps | Source (phase 4 review; reproduced: two `pg.Client`s hang on concurrent `select 1` / `select 2`, and a client query beside `pglite.query` fails with `portal "" does not exist`; phase 2 round 2 for the connected start) |
 | pglite 0.6 transaction changes (swallowed failure rejects; `close()` waits for an open transaction) | Documented as breaking, in the driver's upgrade notes and pg-drizzle's README. The close wait is worked around in pg-drizzle only (see the pg-drizzle `close()` row) | Source (phase 5: measured on 0.6.4 against 0.3.16 through pg-drizzle; re-checked on bare PGlite 0.6.4) + packet §3 |
 | pg-sequelize `bind` serialisation | `pg` serialises `bind` values, as in production; documented, not pinned by a test (the stored wall time depends on the test process's time zone) | Source (phase 5: a `Date` into `timestamp` stored `02:00` in Asia/Jerusalem on 3.0, `00:00` on 2.x; `timestamptz` identical) |
-| pg-drizzle `close()` with calls still pending | Rejects them first (`pg-drizzle: closed while this call was pending`), then disposes PGlite. Rejecting, not forwarding: forwarding would run statements against an instance being closed. Only pg-drizzle: it is the package where pglite 0.6 turned an unsettled call into a hang (pg-kysely and pg-knex send raw `begin`/`commit`, which PGlite's `close()` does not wait for) | Requested (user, 2026-12-22: fix it in this PR) + sibling precedent (core's `dispose()` rejects unsettled waiters at close) |
+| pg-drizzle `close()` with calls still pending | Dispose the probe first, then reject only the calls held inside a transaction (`pg-drizzle: closed while this call was pending`), then dispose PGlite. Disposing follows bull, kafka, mysql, redis, mock, s3 and sqs, and makes a statement recorded during close (a queued transaction, Drizzle's `rollback to savepoint`, a SUT retry) reject with `Harness is closed.` instead of parking. Only held transaction calls are rejected, because only they keep PGlite's `close()` waiting: a call held outside a transaction is left unsettled, as every adapter leaves it, and a running statement keeps its result. Rejecting every unsettled call (the first version) also rejected running statements, which fails a Vitest run when the SUT fires a write it never handles. Only pg-drizzle: pg-kysely and pg-knex send raw `begin`/`commit`, which PGlite's `close()` does not wait for | Requested (user, 2026-12-22: fix it in this PR) + sibling precedent (`root.dispose()` at close) + source (round-4 review measured both hangs and the running-statement rejection) |
 | Startup failures on the no-options and unknown-version paths | Pinned by two scenarios that replace a module in the test, because neither path is reachable through real PGlite | Source (phase 5: the `options?.loadDataDir` and version-lookup `catch` mutants survived) |
 | Fold: pglite-driver.md Out-of-scope row "Validating `loadDataDir`" | Replace it: on 0.6 a non-datadir `Blob` rejects with the version hint instead of starting an empty database | Source (0.6.3 experiment) |
 | Fold: pg-drizzle.md Decisions row "`@electric-sql/pglite`" | Peer `^0.6.3`, equal to the driver's range, also a devDependency | Asked (user, 2026-12-22) |
@@ -585,7 +607,7 @@ pg-sequelize's adapter correctly".
 | `pgliteTypes` and the rest of pg-kysely's surface | Unchanged |
 | Sequelize v7 | Unchanged: `dialectModule` is still the seam |
 | A `bind` value `pg` cannot serialise (circular object, throwing `toPostgres`) | That statement rejects as in production, and the next statement on the adapter rejects with `invalid message format`: pglite 0.6.4's protocol serialiser writes `bind`'s first fields into a buffer it shares across messages before converting values, and pg's `close` + `sync` recovery uses another buffer. 2.x converted values inside `pglite.query`, before any message. Documented in the README's Known limitations; pre-converting values in pg-sequelize, and reporting upstream, are follow-ups |
-| pg-drizzle: a SUT that catches the close rejection inside the transaction and then sends a statement a rule parks | `close()` rejects only the calls pending when it starts, and the probe still records new calls while PGlite closes, so that transaction stays open and `close()` waits. Disposing the probe root at close would cover it, and would widen close semantics beyond this requirement |
+| pg-drizzle: a held transaction call dropped from the probe's history (`probe.clearCalls()`, or `resetProbe`) before close | It can no longer be rejected, so `close()` waits for that transaction. A transaction blocked on anything other than this probe (another adapter's parked call, a promise that never settles) also keeps `close()` waiting |
 | Settling pending calls at close in other adapters | pg-sequelize's `rig.close()` still waits for a call left pending (Sequelize's pool drain), as in 2.x. Other adapters leave pending calls unsettled at close, which does not hang. A core-wide rule would change close semantics for every adapter |
 | Reporting the node-postgres cross-connection interleave to pglite upstream | pg-sequelize serialises its own clients; another consumer of `createPgConfig` with two connections on one PGlite still hangs |
 | Statements of one Sequelize transaction interleaving with the other Sequelize's statements on PGlite's one session | Unchanged from 2.x: PGlite has one session, so a maintenance statement that runs between a probed transaction's statements runs inside that transaction |
@@ -631,7 +653,7 @@ pg-sequelize's adapter correctly".
    APPENDIX scenario.
 6. pg-drizzle's MODIFIED "Package and factory shape": its ranges are
    covered by items 1 and 3, and its existing factory-shape test stays.
-7. pg-drizzle's MODIFIED "Lifecycle": the two new close scenarios, in
+7. pg-drizzle's MODIFIED "Lifecycle": the four new close scenarios, in
    `packages/pg-drizzle/test/integration/` next to the existing lifecycle
    tests. They assert on `rig.close()` settling within a bound, on the SUT
    promise's rejection (or its `cause`), and on `pglite.pglite.closed`. The
