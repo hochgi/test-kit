@@ -288,6 +288,13 @@ await queryPromise;
 - **Sequelize v6 only.** Sequelize v7 removes `dialectModule` /
   `dialectModulePath`; this approach will not work with v7+ without an
   alternative mechanism.
+- **A `bind` value `pg` cannot serialise also fails the next statement.**
+  A circular object, or a `toPostgres` that throws, rejects its own query
+  (for example `Converting circular structure to JSON`), as with `pg` in
+  production. PGlite's node-postgres connection has by then half-written
+  that statement into a message buffer it shares across connections, so
+  the next statement on the adapter rejects with `invalid message format`.
+  The statement after that runs normally.
 - **Raw multi-statement queries work, except with `bind`.**
   `adapter.query("select 1; select 2")` runs as one simple query, and so
   does a query with `replacements`, which Sequelize inlines. With `bind`,

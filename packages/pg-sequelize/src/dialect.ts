@@ -90,6 +90,8 @@ function takeQueryLock(pglite: PGlite): Promise<() => void> {
  * statement, and is only taken once a message is actually sent. A
  * connection awaits each `execProtocolStream` call before it makes the next,
  * as it must to keep its messages in order, so `release` is never raced.
+ * A statement that keeps a portal open (pg's `rows` option, or pg-cursor)
+ * holds the lock until its sync; Sequelize sends neither.
  * Every other member is the instance's own, bound to it.
  */
 function oneStatementAtATime(pglite: PGlite): PGlite {

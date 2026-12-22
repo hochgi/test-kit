@@ -507,6 +507,7 @@ pg-sequelize's adapter correctly".
 | A CI matrix across `pg` or pglite versions | Only the lockfile versions are exercised |
 | `pgliteTypes` and the rest of pg-kysely's surface | Unchanged |
 | Sequelize v7 | Unchanged: `dialectModule` is still the seam |
+| A `bind` value `pg` cannot serialise (circular object, throwing `toPostgres`) | That statement rejects as in production, and the next statement on the adapter rejects with `invalid message format`: pglite 0.6.4's protocol serialiser writes `bind`'s first fields into a buffer it shares across messages before converting values, and pg's `close` + `sync` recovery uses another buffer. 2.x converted values inside `pglite.query`, before any message. Documented in the README's Known limitations; pre-converting values in pg-sequelize, and reporting upstream, are follow-ups |
 | Reporting the node-postgres cross-connection interleave to pglite upstream | pg-sequelize serialises its own clients; another consumer of `createPgConfig` with two connections on one PGlite still hangs |
 | Statements of one Sequelize transaction interleaving with the other Sequelize's statements on PGlite's one session | Unchanged from 2.x: PGlite has one session, so a maintenance statement that runs between a probed transaction's statements runs inside that transaction |
 

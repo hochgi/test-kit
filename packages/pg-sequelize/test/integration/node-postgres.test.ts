@@ -343,6 +343,8 @@ describe("Requirement: pg-sequelize runs Sequelize on pg over PGlite's node-post
         expect(rows).toEqual([{ x: 1 }]);
     });
 
+    // Characterisation of the phase-3 adapter: green before the overlap fix
+    // too. It guards the fix against holding the lock across a parked call.
     it('Scenario: a pending call does not block seed', async () => {
         const db = await attachConnected();
         const held = db.probe.sql(SELECT_ONE);
