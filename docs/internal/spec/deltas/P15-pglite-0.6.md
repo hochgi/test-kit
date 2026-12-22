@@ -237,19 +237,19 @@ SHALL reject with that message, as on a real server.
 - **THEN** the values are `'12.50'`, `'00123'`, `'2024-01-02'`, an object whose `days` is `1`, `[{ value: 1, inclusive: true }, { value: 5, inclusive: false }]`, and a `Buffer` equal to bytes `[1, 2]`
 
 #### Scenario: a probed query and a seed that overlap both settle
-- **WHEN** the SUT starts `select count(*)::int as n from ledger` through the probed `adapter` and, before it settles, the test calls `seed('ledger', [{ id: 1 }])`
+- **WHEN** on an adapter whose probed Sequelize has already run a statement, the SUT starts `select count(*)::int as n from ledger` through the probed `adapter` and, before it settles, the test calls `seed('ledger', [{ id: 1 }])`
 - **THEN** both settle within 5 s (the test fails, not hangs, past that), the select resolves to one row whose `n` is `0` or `1`, and `ledger` then holds id `1`
 
 #### Scenario: overlapping parameterised queries keep their own results
-- **WHEN** 20 rounds each run, at once, a probed `select $1::int as x` with `bind: [k]` and `seed('ledger', [{ id: k }])`, for `k` from 1 to 20
+- **WHEN** on an adapter whose probed Sequelize has already run a statement, 20 rounds each run, at once, a probed `select $1::int as x` with `bind: [k]` and `seed('ledger', [{ id: k }])`, for `k` from 1 to 20
 - **THEN** every round settles within 5 s, every select resolves to `[{ x: k }]` for its own `k`, and `ledger` then holds ids 1 to 20
 
 #### Scenario: a probed query and reset() that overlap both settle
-- **WHEN** the SUT starts `select $1::int as x` with `bind: [1]` through the probed `adapter` and, before it settles, the test calls `reset()`
+- **WHEN** on an adapter whose probed Sequelize has already run a statement, the SUT starts `select $1::int as x` with `bind: [1]` through the probed `adapter` and, before it settles, the test calls `reset()`
 - **THEN** both settle within 5 s, and the select resolves to `[{ x: 1 }]`
 
 #### Scenario: a pending call does not block seed
-- **WHEN** a rule leaves the SUT's probed `select 1::int as one` pending, and the test then calls `seed('ledger', [{ id: 1 }])`
+- **WHEN** on an adapter whose probed Sequelize has already run a statement, a rule leaves the SUT's probed `select 1::int as one` pending, and the test then calls `seed('ledger', [{ id: 1 }])`
 - **THEN** `seed` resolves while the call is still pending; once the test forwards the pending call, the select resolves to `[{ one: 1 }]`
 
 ### Requirement: The family READMEs state the PGlite and Postgres versions
@@ -474,7 +474,7 @@ and the pg-* factory rejects before any bootstrap.
 | `BIGINT` in pg-sequelize | Returns a string (was a number) | Source (Sequelize 6.37.8: postgres `BIGINT` has no own `parse`, so it falls back to `pg.types`; baseline returned `1`/`2`, spike `'1'`/`'2'`) |
 | Multi-statement raw queries in pg-sequelize | Now succeed without `bind`, with or without `replacements` (baseline: `cannot insert multiple commands into a prepared statement`); with `bind` they reject with that message | Source (baseline vs spike; `replacements` and `bind` verified on the built adapter in phases 3 and 4) |
 | Other pg-sequelize result types | Listed in the requirement and the README, and pinned by one scenario: `NUMERIC`, digit-only `TEXT`, `DATE`, `INTERVAL`, ranges, `BYTEA`. 2.x coerced every digit-only string to a number (`pglite-pg-adapter` 0.0.4 `convertValue`) | Source (phase 4 review; 3.0 values re-measured on the built adapter) |
-| Overlapping statements in pg-sequelize | Each settles with its own result; a pending call does not hold up the maintenance path. pglite 0.6.4's node-postgres connection sends each protocol message as its own `execProtocolStream`, outside PGlite's query lock, so two clients (or a client and `pglite.query`) interleave in PGlite's one session. 2.x ran each statement as one `pglite.query`, which the lock serialises | Source (phase 4 review; reproduced: two `pg.Client`s hang on concurrent `select 1` / `select 2`, and a client query beside `pglite.query` fails with `portal "" does not exist`) |
+| Overlapping statements in pg-sequelize | Each settles with its own result; a pending call does not hold up the maintenance path. pglite 0.6.4's node-postgres connection sends each protocol message as its own `execProtocolStream`, outside PGlite's query lock, so two clients (or a client and `pglite.query`) interleave in PGlite's one session. 2.x ran each statement as one `pglite.query`, which the lock serialises. `seed` and `reset()` both run on the maintenance Sequelize, so each overlap scenario is two clients. The scenarios start from a connected probed Sequelize: on a fresh adapter the first probed statement waits for its connect-time calls, so nothing overlaps | Source (phase 4 review; reproduced: two `pg.Client`s hang on concurrent `select 1` / `select 2`, and a client query beside `pglite.query` fails with `portal "" does not exist`; phase 2 round 2 for the connected start) |
 | Fold: pglite-driver.md Out-of-scope row "Validating `loadDataDir`" | Replace it: on 0.6 a non-datadir `Blob` rejects with the version hint instead of starting an empty database | Source (0.6.3 experiment) |
 | Fold: pg-drizzle.md Decisions row "`@electric-sql/pglite`" | Peer `^0.6.3`, equal to the driver's range, also a devDependency | Asked (user, 2026-12-22) |
 | `PGLITE_SAFE_OPTIONS`, `syncModels`'s `showIndex` stub | Kept unchanged; proving them dead is deferred | Requested scope (P15 lists them as open; nothing requests removal) |
