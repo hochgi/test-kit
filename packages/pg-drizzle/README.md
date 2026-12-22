@@ -107,8 +107,10 @@ PGlite extensions. `loadDataDir` starts PGlite from a data directory (see
   `PgTable` through the unprobed maintenance Drizzle. No-op for empty `rows`.
 - `reset({ keepRules? })` — drops user tables in `public` and re-runs
   `bootstrap`.
-- `close()` — disposes PGlite. Handled automatically by `rig.close()` if
-  attached.
+- `close()` — rejects every call still pending in `probe`, then disposes
+  PGlite (see
+  [Limitation: one transaction at a time](#limitation-one-transaction-at-a-time)).
+  Handled automatically by `rig.close()` if attached.
 - `pglite` — the underlying `PgliteHandle` (see
   `@hochgi/test-kit-pglite-driver`). `pglite.maintenance.execute(...)` is an
   unprobed read for assertions.
@@ -263,11 +265,12 @@ If your component's timeout fires inside the transaction callback (so the
 callback throws), the transaction rolls back and PGlite is free for the
 next request even though the timed-out call is still pending in the probe.
 A timeout raced outside the transaction does not free it: the transaction
-holds PGlite until the call is settled. `rig.close()` waits for that
-transaction too, because PGlite 0.6's `close()` waits for open
-transactions and `rig.close()` does not settle pending calls. Settle the
-call before `rig.close()`, for example with `db.probe.drainAndForward()`,
-or teardown waits until the hook timeout.
+holds PGlite until the call is settled. `rig.close()` does not wait for
+it: the adapter's `close()` first rejects every call still pending in the
+probe with an `Error` whose message is
+`pg-drizzle: closed while this call was pending`, so a transaction they
+hold rolls back and close completes. The SUT sees that rejection, wrapped
+by Drizzle in a `DrizzleQueryError` whose `cause` is that `Error`.
 
 Cross-transaction race tests need a multi-connection backing, which this
 package does not provide.

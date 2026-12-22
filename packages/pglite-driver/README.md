@@ -77,5 +77,8 @@ packages moved to 3.0 with it, for the same reasons:
    nested transaction).
 7. **`close()` waits for an open transaction.** PGlite 0.6's `close()`
    waits until every transaction has ended, so a transaction whose callback
-   never finishes keeps `close()`, and the `rig.close()` that calls it,
-   pending. On 0.3 it closed anyway.
+   never finishes keeps `PgliteHandle.close()` pending. On 0.3 it closed
+   anyway. pg-drizzle's `close()` rejects every call still pending in its
+   probe first, so a transaction such a call holds rolls back and its
+   `rig.close()` completes (see
+   [pg-drizzle: one transaction at a time](../pg-drizzle/README.md#limitation-one-transaction-at-a-time)).
