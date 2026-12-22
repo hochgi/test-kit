@@ -273,6 +273,9 @@ inside a transaction (neither settled nor forwarded yet) with an `Error`
 whose message is `pg-drizzle: closed while this call was pending`, so the
 transaction rolls back and close completes. The SUT sees that rejection,
 wrapped by Drizzle in a `DrizzleQueryError` whose `cause` is that `Error`.
+Inside a nested `tx.transaction(...)` it sees `Harness is closed.` instead:
+Drizzle answers the rejection with `rollback to savepoint`, which reaches
+the stopped probe.
 If nothing in the SUT handles that promise, it surfaces as an unhandled
 rejection, which fails a Vitest run. A call held outside a transaction
 stays unsettled, and a statement PGlite is already running settles with

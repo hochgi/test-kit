@@ -133,10 +133,10 @@ describe('Requirement: Lifecycle', () => {
     it('Scenario: close rejects an unsettled waiter', async () => {
         ctx = await createItemsRig();
         const { db, rig } = ctx;
-        // The scenario names expect.atLeast(...), but that registers a call
-        // notifier, which core's dispose() drops without rejecting: it would
-        // only reject at its own 30 s bound. intercept() registers a waiter,
-        // which dispose() rejects. observe() handles the rejection before close.
+        // intercept() registers a waiter, which core's dispose() rejects.
+        // expect.atLeast(...) would not do: it registers a call notifier, which
+        // dispose() drops without rejecting. observe() handles the rejection
+        // before close.
         const waiter = observe(db.probe.sql('select 42').expect.intercept({ within: seconds(30) }));
 
         closing = rig.close();
@@ -259,9 +259,10 @@ describe('Requirement: Lifecycle (other calls in flight at close)', () => {
     it('Scenario: a statement PGlite is running inside a transaction at close settles with its result', async () => {
         ctx = await createItemsRig();
         const { db, rig } = ctx;
-        // PGlite's query lock cannot hold this statement: the transaction's
-        // BEGIN takes the same lock. So this relies on PGlite not having
-        // finished the select when close begins. If it has, the test passes
+        // Unlike the top-level test, this one does not hold PGlite's query lock
+        // (the transaction's BEGIN takes it too, so holding it would need a gate
+        // in the callback). It relies on PGlite not having finished the select
+        // when close begins. If it has, the test passes
         // without exercising close, so it can be vacuous on a correct
         // implementation but never falsely red. observe() handles a rejection.
         const transaction = observe(db.adapter.transaction(async (tx) => tx.execute(sql`select 1 as one`)));
