@@ -1236,10 +1236,16 @@ With `role` set, every application statement runs under an unprobed
 `answer(value)` resolves PGlite's `query()` with `value` unchanged.
 PGlite runs one transaction at a time, so a pending call in one
 transaction blocks every other transaction until it is settled.
-`close()` first rejects every call still pending in the probe with an
+`close()` first stops the probe: a statement that reaches it afterwards
+rejects with `Harness is closed.`, and an unsettled waiter rejects with
+`Harness closed with <n> unsettled waiter(s).`. It then rejects each call
+held inside a transaction (neither settled nor forwarded yet) with an
 `Error` whose message is `pg-drizzle: closed while this call was pending`,
-then disposes PGlite, so a transaction such a call holds open rolls back
-instead of keeping `close()` pending.
+so the transaction rolls back instead of keeping `close()` pending, and
+then disposes PGlite. A SUT promise nothing handles surfaces that
+rejection as an unhandled rejection. A call held outside a transaction
+stays unsettled, and a statement PGlite is already running settles with
+its own result.
 
 The shared surface is `rig`, `defaultTimeout`, the returned `probe`,
 and the `reset`/`close` lifecycle. What differs:

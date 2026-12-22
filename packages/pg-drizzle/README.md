@@ -107,8 +107,8 @@ PGlite extensions. `loadDataDir` starts PGlite from a data directory (see
   `PgTable` through the unprobed maintenance Drizzle. No-op for empty `rows`.
 - `reset({ keepRules? })` — drops user tables in `public` and re-runs
   `bootstrap`.
-- `close()` — rejects every call still pending in `probe`, then disposes
-  PGlite (see
+- `close()` — stops `probe`, rejects the calls held inside a transaction,
+  then disposes PGlite (see
   [Limitation: one transaction at a time](#limitation-one-transaction-at-a-time)).
   Handled automatically by `rig.close()` if attached.
 - `pglite` — the underlying `PgliteHandle` (see
@@ -266,11 +266,17 @@ callback throws), the transaction rolls back and PGlite is free for the
 next request even though the timed-out call is still pending in the probe.
 A timeout raced outside the transaction does not free it: the transaction
 holds PGlite until the call is settled. `rig.close()` does not wait for
-it: the adapter's `close()` first rejects every call still pending in the
-probe with an `Error` whose message is
-`pg-drizzle: closed while this call was pending`, so a transaction they
-hold rolls back and close completes. The SUT sees that rejection, wrapped
-by Drizzle in a `DrizzleQueryError` whose `cause` is that `Error`.
+it. The adapter's `close()` first stops the probe, so a statement that
+reaches it from then on (a transaction queued behind the held one, a
+retry) rejects with `Harness is closed.`. It then rejects each call held
+inside a transaction (neither settled nor forwarded yet) with an `Error`
+whose message is `pg-drizzle: closed while this call was pending`, so the
+transaction rolls back and close completes. The SUT sees that rejection,
+wrapped by Drizzle in a `DrizzleQueryError` whose `cause` is that `Error`.
+If nothing in the SUT handles that promise, it surfaces as an unhandled
+rejection, which fails a Vitest run. A call held outside a transaction
+stays unsettled, and a statement PGlite is already running settles with
+its own result.
 
 Cross-transaction race tests need a multi-connection backing, which this
 package does not provide.
