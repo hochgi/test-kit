@@ -28,6 +28,11 @@ instead:
 npm install --save-dev @hochgi/test-kit @hochgi/test-kit-pg-kysely
 ```
 
+This package runs `@electric-sql/pglite` `^0.6.3`, which is PostgreSQL 19.
+Upgrading from 2.x? pglite 0.6 changes the engine, the default database
+and the snapshot format; see
+[Upgrading to 3.0](../pglite-driver/README.md#upgrading-to-30).
+
 If your test runner needs a flag for ESM dynamic imports (Jest), set:
 
 ```json
@@ -161,7 +166,9 @@ await unlisten();
 Notes:
 
 - Use `pg_notify(channel, payload)` (the function form) when you need
-  bind parameters; PGlite 0.3.x rejects `NOTIFY` with bind params.
+  bind parameters. `NOTIFY` takes only a literal payload, so
+  `NOTIFY work_ready, $1` is a syntax error, in PGlite as on a real
+  PostgreSQL server.
 - Notifications are delivered **after** the transaction commits. A
   `pg_notify` inside a rolled-back transaction delivers nothing.
 - The probed SQL intercept still sees the `pg_notify` statement, so
@@ -231,7 +238,10 @@ const db = await rig.attach(
 2. One `Blob` can seed any number of instances. Each gets its own copy, so
    tests stay isolated.
 3. The snapshot must come from the same PGlite version and the same
-   `extensions` as the instances that load it.
+   `extensions` as the instances that load it. Rebuild it whenever the
+   pglite version changes. If it does not load, the factory rejects before
+   `bootstrap` with an error naming the installed `@electric-sql/pglite`
+   version.
 4. `bootstrap` still runs after the load and after every `reset()`. It must
    be idempotent over the snapshot's state, not only over an empty `public`
    schema (for example, `CREATE TABLE IF NOT EXISTS`).

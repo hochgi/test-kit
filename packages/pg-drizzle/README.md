@@ -29,7 +29,13 @@ npm install --save-dev @hochgi/test-kit @hochgi/test-kit-pg-drizzle drizzle-orm 
 ```
 
 Peers: `drizzle-orm` `>=0.30.6 <1` (CI exercises 0.45.x) and
-`@electric-sql/pglite` `^0.3.2`.
+`@electric-sql/pglite` `^0.6.3`, the same range
+`@hochgi/test-kit-pglite-driver` depends on, so npm installs one copy for
+both. pglite 0.6 is PostgreSQL 19.
+
+Upgrading from 2.x? pglite 0.6 changes the engine, the default database
+and the snapshot format; see
+[Upgrading to 3.0](../pglite-driver/README.md#upgrading-to-30).
 
 ## Quick start
 
@@ -152,7 +158,10 @@ const db = await rig.attach(
 2. One `Blob` can seed any number of instances. Each gets its own copy, so
    tests stay isolated.
 3. The snapshot must come from the same PGlite version and the same
-   `extensions` as the instances that load it.
+   `extensions` as the instances that load it. Rebuild it whenever the
+   pglite version changes. If it does not load, the factory rejects before
+   `bootstrap` with an error naming the installed `@electric-sql/pglite`
+   version.
 4. `bootstrap` still runs after the load and after every `reset()`. It must
    be idempotent over the snapshot's state, not only over an empty `public`
    schema. `migrate()` with `migrationsSchema: "public"` is: over the

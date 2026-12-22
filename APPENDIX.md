@@ -23,18 +23,18 @@ This document captures the research and evaluation performed before building `@h
 
 | Library | Status |
 | :--- | :--- |
-| **Sequelize** | No native adapter. No community adapter. `dialectModule` in v6 accepts a `pg`-compatible module, which we exploit via `pglite-pg-adapter`. **Sequelize v7 removes `dialectModule`**, closing this path. |
+| **Sequelize** | No Sequelize dialect for PGlite. `dialectModule` in v6 accepts a `pg`-compatible module, so we hand it the real `pg` over PGlite's first-party `@electric-sql/pglite/node-postgres` connection (pglite 0.5.13 and later). **Sequelize v7 removes `dialectModule`**, closing this path. |
 | **MikroORM** | No native PGlite adapter. Uses `knex` internally; theoretically possible via `knex-pglite`, but not validated. |
 
 ---
 
 ## 2. Approaches Evaluated for Sequelize
 
-### 2a. `@middle-management/pglite-pg-adapter` via `dialectModule` ✅ (chosen)
+### 2a. `pg` over `@electric-sql/pglite/node-postgres` via `dialectModule` ✅ (chosen)
 
-- **What it does:** Wraps PGlite behind the standard `pg` module interface (`Client`, `Pool`). Injected into Sequelize v6 via `dialectModule`.
-- **Pros:** Real PostgreSQL execution, aligns with test-kit's "no emulation" philosophy. Works with the existing Sequelize v6 codebase.
-- **Cons:** The adapter is young (v0.0.4 as of March 2026). Requires workarounds for Sequelize internals: `lodash.cloneDeep` crash (solved via closure-based dialect module), callback-based `connect()`/`end()` bridging, and suppressing multi-statement `SET` queries that PGlite rejects.
+- **What it does:** Sequelize v6 gets the real `pg` module through `dialectModule`. Its `Client` is the real `pg.Client`, given a connection from `createPgConfig(pglite)` in `@electric-sql/pglite/node-postgres` instead of a socket, a fresh one per client. `pg` does its own protocol handling and type parsing on top.
+- **Pros:** Real PostgreSQL execution and the real `pg` driver, so results parse as in production (`BIGINT` comes back as a string). Aligns with test-kit's "no emulation" philosophy. The connection is maintained by the PGlite authors. Works with the existing Sequelize v6 codebase, and raw multi-statement queries work.
+- **Cons:** PGlite's connection plugs into `pg.Client` internals (the undocumented `connection` option), so a `pg` release can break it. Still needs a closure-based dialect module to avoid a `lodash.cloneDeep` crash in Sequelize.
 - **Verdict:** Pragmatic and faithful. Recommended for the short/medium term.
 
 ### 2b. `pg-mem` via `dialectModule` ❌
@@ -61,6 +61,11 @@ This document captures the research and evaluation performed before building `@h
 - **Cons:** **Different SQL dialect.** PostgreSQL-specific syntax (JSONB operators, `::` casts, `ILIKE`, `ARRAY` types, `ON CONFLICT`, `RETURNING`) will fail or behave differently on SQLite. Tests become unreliable.
 - **Verdict:** Unsuitable for testing PostgreSQL-targeted code.
 
+### 2e. A community `pg`-compatible shim via `dialectModule` (replaced in 3.0)
+
+- **What it did:** Wrapped PGlite behind the `pg` module interface (`Client`, `Pool`). `@hochgi/test-kit-pg-sequelize` 2.x used it.
+- **Why it was replaced:** It never supported a pglite release after 0.3, and its repository is no longer available. Unlike `pg` against a real Postgres, it also returned `BIGINT` as a number and rejected raw multi-statement queries.
+
 ---
 
 ## 3. ORM Migration Analysis
@@ -80,7 +85,7 @@ Services built on Sequelize v6 + `sequelize-typescript` tend to lean on Sequeliz
 
 | Feature | Sequelize v6 | TypeORM | Drizzle | Prisma | MikroORM |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| PGlite adapter | ❌ (via shim) | ✅ (`typeorm-pglite`) | ✅ (native) | ✅ (adapter protocol) | ❌ (knex internally) |
+| PGlite adapter | ❌ (via `pg` + `node-postgres`) | ✅ (`typeorm-pglite`) | ✅ (native) | ✅ (adapter protocol) | ❌ (knex internally) |
 | Decorator models | ✅ | ✅ (similar) | ❌ (schema objects) | ❌ (schema file) | ✅ (similar) |
 | Scopes | ✅ `@Scopes` | ❌ (manual) | ❌ | ❌ | ❌ |
 | Lifecycle hooks | ✅ `@BeforeSave` etc. | ✅ `@BeforeInsert` etc. | ❌ | ❌ (middleware, different API) | ✅ |
@@ -105,7 +110,7 @@ For heavier services, the effort is a **major rewrite** — weeks of work per se
 
 **Drizzle** and **Prisma** are even further from Sequelize's API (no decorators, no hooks, different query patterns), making migration substantially harder.
 
-**Verdict:** Migrating away from Sequelize solely for PGlite test compatibility is rarely practical for a codebase of any size. The `pglite-pg-adapter` shim is the right trade-off.
+**Verdict:** Migrating away from Sequelize solely for PGlite test compatibility is rarely practical for a codebase of any size. Running Sequelize on `pg` over PGlite's `node-postgres` connection is the right trade-off.
 
 ---
 
@@ -113,7 +118,7 @@ For heavier services, the effort is a **major rewrite** — weeks of work per se
 
 ### Short-term (now)
 
-Use `@hochgi/test-kit-pg-sequelize` with `pglite-pg-adapter` for component testing existing Sequelize v6 services. This preserves the codebase investment while enabling PGlite-backed tests with the same `DbProbe` workflow as Kysely and Knex.
+Use `@hochgi/test-kit-pg-sequelize` (Sequelize on `pg` over `@electric-sql/pglite/node-postgres`) for component testing existing Sequelize v6 services. This preserves the codebase investment while enabling PGlite-backed tests with the same `QueryProbe` workflow as Kysely and Knex.
 
 ### Medium-term (new services)
 
@@ -122,9 +127,9 @@ For **new services**, prefer an ORM/query builder with native PGlite support:
 - **Knex** → `@hochgi/test-kit-pg-knex` (already available, well-tested)
 - **Kysely** → `@hochgi/test-kit-pg-kysely` (already available, well-tested)
 - **TypeORM** → Closest to Sequelize's decorator style. A `test-kit-pg-typeorm` package could be added using the community `typeorm-pglite` adapter.
-- **Drizzle** → Modern, type-safe. A `test-kit-pg-drizzle` package could be added using its native PGlite driver.
+- **Drizzle** → Modern, type-safe. `@hochgi/test-kit-pg-drizzle` (already available, on its native PGlite driver).
 
-This avoids the adapter shim for new code while allowing existing services to remain on Sequelize.
+This avoids the `dialectModule` path for new code while allowing existing services to remain on Sequelize.
 
 ### Long-term (migration, if warranted)
 
@@ -137,6 +142,6 @@ If a team decides to standardize on a single ORM:
 
 ### Monitor
 
-- **`@middle-management/pglite-pg-adapter`** maturity — track version updates and known issues.
+- **`@electric-sql/pglite/node-postgres`** — it plugs into `pg.Client` internals; track `pg` and pglite releases.
 - **Sequelize v7** — if v7 introduces a new pluggable dialect/driver system (replacing `dialectModule`), revisit the adapter approach.
 - **PGlite ecosystem** — new Sequelize adapters may appear as PGlite adoption grows.

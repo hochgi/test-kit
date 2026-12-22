@@ -4,16 +4,23 @@ PGlite-backed Sequelize v6 adapter for component tests, with the same
 probe model as [`@hochgi/test-kit-pg-kysely`](../pg-kysely/README.md)
 and [`@hochgi/test-kit-pg-knex`](../pg-knex/README.md).
 
-Bridges Sequelize to PGlite via
-[`@middle-management/pglite-pg-adapter`](https://www.npmjs.com/package/@middle-management/pglite-pg-adapter)
-behind Sequelize's `dialectModule` hook. See [`APPENDIX.md`](../../APPENDIX.md)
-for the adapter-landscape evaluation that informed this design.
+Sequelize runs on the real [`pg`](https://www.npmjs.com/package/pg) driver,
+behind Sequelize's `dialectModule` hook. `pg` talks to PGlite through
+PGlite's own `@electric-sql/pglite/node-postgres` connection instead of a
+socket. See [`APPENDIX.md`](../../APPENDIX.md) for the adapter-landscape
+evaluation that informed this design.
 
 ## Install
 
 ```bash
 npm install --save-dev @hochgi/test-kit @hochgi/test-kit-pg-sequelize sequelize
 ```
+
+This package runs `@electric-sql/pglite` `^0.6.3`, which is PostgreSQL 19,
+and depends on `pg` `^8.23.1`. Upgrading from 2.x? pglite 0.6 changes the
+engine, the default database and the snapshot format; see
+[Upgrading to 3.0](../pglite-driver/README.md#upgrading-to-30). 3.0 also
+returns `BIGINT` values as strings; see [Result types](#result-types).
 
 If your test runner needs an ESM dynamic-import flag (Jest), set:
 
@@ -161,7 +168,10 @@ const db = await rig.attach(
 2. One `Blob` can seed any number of instances. Each gets its own copy, so
    tests stay isolated.
 3. The snapshot must come from the same PGlite version and the same
-   `extensions` as the instances that load it.
+   `extensions` as the instances that load it. Rebuild it whenever the
+   pglite version changes. If it does not load, the factory rejects before
+   `preBootstrap`, `models` sync or `bootstrap` run, with an error naming
+   the installed `@electric-sql/pglite` version.
 4. `preBootstrap`, `models` sync and `bootstrap` still run after the load
    and after every `reset()`. They must be idempotent over the snapshot's
    state, not only over an empty `public` schema (for example,
@@ -173,21 +183,52 @@ types in `public` and re-runs `preBootstrap`, `models` sync and `bootstrap`.
 For a Drizzle `migrate()` version of this recipe, see
 [`@hochgi/test-kit-pg-drizzle`](../pg-drizzle/README.md#start-from-a-snapshot).
 
+## Result types
+
+Results parse as they do with `pg` against a production Postgres: through
+Sequelize's own type parsers first, then `pg.types` for every type
+Sequelize does not parse itself. With the default parsers:
+
+- `BIGINT` (`int8`) values come back as strings, as `pg` returns them
+  (2.x returned numbers);
+- `INTEGER` values come back as numbers;
+- `TIMESTAMPTZ` values come back as `Date`s;
+- `TEXT[]` values come back as arrays of strings.
+
+A parser your code registers with `pg.types.setTypeParser` applies here
+too: `pg` keeps its parsers in `pg-types`, which the kit's `pg` and yours
+normally share. To read `BIGINT` as a number:
+
+```typescript
+import pg from "pg";
+
+pg.types.setTypeParser(20, (value) => Number(value)); // 20 is the int8 oid
+```
+
 ## How it works
 
 ```
-SUT → Sequelize v6 → dialectModule → pglite-pg-adapter (pg.Client/Pool) → PGlite (real Postgres WASM)
+SUT → Sequelize v6 → dialectModule → pg.Client → @electric-sql/pglite/node-postgres connection → PGlite (PostgreSQL 19, WASM)
 ```
 
 1. PGlite runs real PostgreSQL compiled to WebAssembly — JSONB, GIN
    indexes, CTEs, and type casts behave exactly like a real Postgres.
-2. `@middle-management/pglite-pg-adapter` wraps PGlite behind the
-   standard `pg` module surface (`Client`, `Pool`).
-3. Sequelize's `dialectModule` option substitutes the adapter for the
-   real `pg` module, so Sequelize talks to PGlite without knowing the
-   difference.
+2. Sequelize's `dialectModule` option hands Sequelize a `pg` module whose
+   `Client` is the real `pg.Client`, given a connection from
+   `createPgConfig(pglite)` in `@electric-sql/pglite/node-postgres`
+   instead of a socket. `pg` does its own protocol handling and type
+   parsing on top, as in production.
+3. Each client Sequelize's pool builds gets its own connection on the same
+   PGlite instance. Ending a client does not close PGlite.
 
-The adapter classes close over the PGlite instance rather than passing
+The probed Sequelize's `Client` records every `query()` as a call. That
+includes `START TRANSACTION;`, `COMMIT;` and `ROLLBACK;`, and the two
+statements Sequelize sends when a client connects: a `pg_type` lookup
+starting `WITH ranges AS`, then `SHOW SERVER_VERSION`. The maintenance
+Sequelize (`bootstrap`, `seed`, `reset`) uses the same `Client` without the
+probe, so its statements are not calls.
+
+The `Client` classes close over the PGlite instance rather than passing
 it through config, to prevent Sequelize's internal `lodash.cloneDeep`
 from crashing on PGlite's WASM buffers.
 
@@ -213,11 +254,14 @@ await queryPromise;
 
 ## Known limitations / gotchas
 
-- **`pglite-pg-adapter` is young** (v0.0.4 at time of writing). Monitor
-  for breaking changes.
 - **Sequelize v6 only.** Sequelize v7 removes `dialectModule` /
   `dialectModulePath`; this approach will not work with v7+ without an
   alternative mechanism.
+- **Raw multi-statement queries work, except with `bind`.**
+  `adapter.query("select 1; select 2")` runs as one simple query, and so
+  does a query with `replacements`, which Sequelize inlines. With `bind`,
+  `pg` prepares the statement, and Postgres allows one command per
+  prepared statement, as on a real server.
 - **UUID column validation.** PGlite enforces `DataType.UUID` strictly.
   Use proper UUID strings (e.g. `crypto.randomUUID()`) when seeding —
   arbitrary string IDs like `'test-report-1'` fail with

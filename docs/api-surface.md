@@ -1254,6 +1254,11 @@ and the `reset`/`close` lifecycle. What differs:
    `loadDataDir`. `loadDataDir` starts PGlite from a data directory
    (typically a `dumpDataDir('none')` `Blob`); `bootstrap` still runs
    after the load, so it must be idempotent over the snapshot's state.
+   If PGlite cannot start from it, the factory (like
+   `createPgliteHandle`) rejects before any bootstrap with an `Error`
+   that names the installed `@electric-sql/pglite` version and says the
+   snapshot must come from the same PGlite version; PGlite's own error is
+   its `cause`.
 
 ### Behavior (shared)
 
