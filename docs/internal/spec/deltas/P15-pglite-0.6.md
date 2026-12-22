@@ -31,6 +31,15 @@ Why it is breaking, for consumers:
 - **Extensions:** extension objects outside `@electric-sql/pglite/contrib/*`
   (`vector`, `pg_ivm`, `pgtap`, `pg_uuidv7`, `age`, `pg_hashids`) now come
   from separate npm packages.
+- **Transactions:** in `PgliteHandle.pglite.transaction(...)`, and so in
+  pg-drizzle's `adapter.transaction(...)`, a callback that catches a failed
+  statement and returns now rejects with `Transaction was rolled back
+  instead of committed` (it resolved on 0.3; the rows roll back either way).
+  `close()` now waits for an open transaction, so a transaction held open by
+  a call left pending in a probe keeps `rig.close()` pending.
+- **pg-sequelize parameters:** `bind` values are serialised by `pg`, as in
+  production. A JS `Date` bound into a `timestamp` (without time zone) column
+  is written in the process's local time; 2.x wrote it in UTC.
 - **pg-sequelize results:** values come back as Sequelize on `pg` returns
   them against a real server. 2.x turned every string of digits into a
   number and passed PGlite's own parsed values through. In 3.0:
@@ -116,8 +125,13 @@ throws, or `waitReady` rejects), `createPgliteHandle` SHALL reject with an
   same `extensions`;
 - has PGlite's original error as its `cause`.
 
-When `loadDataDir` is `undefined`, a startup failure SHALL propagate
-unchanged, without wrapping.
+When `loadDataDir` is `undefined`, including when `createPgliteHandle` is
+called with no options at all, a startup failure SHALL propagate unchanged,
+without wrapping.
+
+When the installed version cannot be determined, `<version>` SHALL be the
+words `of unknown version`, and the rejection SHALL otherwise be the same:
+looking up the version SHALL NOT replace PGlite's error.
 
 Each pg-* factory SHALL surface the same rejection, and SHALL NOT invoke
 `bootstrap` (pg-sequelize: `preBootstrap`, `models` sync or `bootstrap`).
@@ -129,6 +143,14 @@ Each pg-* factory SHALL surface the same rejection, and SHALL NOT invoke
 #### Scenario: without loadDataDir a startup failure is not wrapped
 - **WHEN** `createPgliteHandle({ extensions: { bad } })` is awaited, where `bad` is an extension whose `setup` rejects with `new Error('boom from extension setup')`
 - **THEN** it rejects with an `Error` whose `message` is exactly `boom from extension setup`, and whose message does not contain `same PGlite version`
+
+#### Scenario: with no options at all a startup failure is not wrapped
+- **WHEN** `createPgliteHandle()` is awaited, with no argument, and PGlite's startup rejects with `new Error('boom from PGlite startup')` (the test replaces `@electric-sql/pglite`'s `PGlite` with one whose `waitReady` rejects so)
+- **THEN** it rejects with an `Error` whose `message` is exactly `boom from PGlite startup`
+
+#### Scenario: an unknown pglite version still yields the hint
+- **WHEN** `createPgliteHandle({ loadDataDir: new Blob([]) })` is awaited while resolving `@electric-sql/pglite` from `node:module`'s `createRequire` throws (the test replaces `createRequire` so)
+- **THEN** it rejects with an `Error` whose `message` contains `@electric-sql/pglite of unknown version` and `same PGlite version`, and whose `cause` is an `Error` with message `PGlite failed to initialize properly`
 
 #### Scenario: each pg-* factory surfaces the hint without bootstrapping
 Applies to each of `createProbedDrizzleAdapter`, `createProbedKyselyAdapter`,
@@ -267,9 +289,16 @@ listing:
 3. snapshots dumped by pglite 0.3 must be rebuilt, and an unloadable data
    directory now rejects with the version hint;
 4. extension objects outside `@electric-sql/pglite/contrib/*` now come
-   from separate npm packages.
+   from separate npm packages;
+5. a transaction callback that swallows a failed statement now rejects with
+   `Transaction was rolled back instead of committed`;
+6. `close()` waits for an open transaction.
 
 The four pg-* READMEs SHALL link to that section.
+
+`packages/pg-drizzle/README.md` SHALL state, where it describes a timeout
+raced outside the transaction, that `rig.close()` waits for that
+transaction too, and that the pending call must be settled first.
 
 `packages/pg-drizzle/README.md`'s Install section SHALL give the pglite peer
 as `^0.6.3`.
@@ -283,6 +312,8 @@ as `^0.6.3`.
   with `pg.types.setTypeParser(20, …)` as the way to change that;
 - list the other result-type changes from 2.x: `NUMERIC`, digit-only
   `TEXT`, `DATE`, `INTERVAL`, ranges and `BYTEA`;
+- state that `bind` values are serialised by `pg`, so a `Date` bound into a
+  `timestamp` column is written in local time;
 - state that raw multi-statement queries work without `bind`, and reject
   with `bind`.
 
@@ -298,6 +329,14 @@ as `^0.6.3`.
 - **WHEN** the "Upgrading to 3.0" section of `packages/pglite-driver/README.md` is read
 - **THEN** it contains `17.5` and `19.0`
 
+#### Scenario: the upgrade notes name the transaction changes
+- **WHEN** the "Upgrading to 3.0" section of `packages/pglite-driver/README.md` is read
+- **THEN** it contains `rolled back instead of committed` and `close()`
+
+#### Scenario: pg-drizzle's README says rig.close() waits for a held transaction
+- **WHEN** `packages/pg-drizzle/README.md` is read
+- **THEN** its "one transaction at a time" section contains `rig.close()`
+
 #### Scenario: the four pg-* READMEs link to the upgrade notes
 - **WHEN** each pg-* README is read
 - **THEN** it contains a link whose target includes `pglite-driver/README.md`
@@ -312,7 +351,7 @@ as `^0.6.3`.
 
 #### Scenario: pg-sequelize's README lists the other result-type changes
 - **WHEN** `packages/pg-sequelize/README.md` is read
-- **THEN** it contains `NUMERIC`, `DATE`, `INTERVAL`, `BYTEA` and `00123`
+- **THEN** it contains `NUMERIC`, `DATE`, `INTERVAL`, `BYTEA` and `00123`, and its "Changes from 2.x" section contains `bind` and `local time`
 
 ### Requirement: APPENDIX names pg-sequelize's adapter correctly (docs-truth.md)
 `APPENDIX.md` SHALL describe the chosen Sequelize path as `pg` over
@@ -475,6 +514,9 @@ and the pg-* factory rejects before any bootstrap.
 | Multi-statement raw queries in pg-sequelize | Now succeed without `bind`, with or without `replacements` (baseline: `cannot insert multiple commands into a prepared statement`); with `bind` they reject with that message | Source (baseline vs spike; `replacements` and `bind` verified on the built adapter in phases 3 and 4) |
 | Other pg-sequelize result types | Listed in the requirement and the README, and pinned by one scenario: `NUMERIC`, digit-only `TEXT`, `DATE`, `INTERVAL`, ranges, `BYTEA`. 2.x coerced every digit-only string to a number (`pglite-pg-adapter` 0.0.4 `convertValue`) | Source (phase 4 review; 3.0 values re-measured on the built adapter) |
 | Overlapping statements in pg-sequelize | Each settles with its own result; a pending call does not hold up the maintenance path. pglite 0.6.4's node-postgres connection sends each protocol message as its own `execProtocolStream`, outside PGlite's query lock, so two clients (or a client and `pglite.query`) interleave in PGlite's one session. 2.x ran each statement as one `pglite.query`, which the lock serialises. `seed` and `reset()` both run on the maintenance Sequelize, so each overlap scenario is two clients. The scenarios start from a connected probed Sequelize: on a fresh adapter the first probed statement waits for its connect-time calls, so nothing overlaps | Source (phase 4 review; reproduced: two `pg.Client`s hang on concurrent `select 1` / `select 2`, and a client query beside `pglite.query` fails with `portal "" does not exist`; phase 2 round 2 for the connected start) |
+| pglite 0.6 transaction changes (swallowed failure rejects; `close()` waits for an open transaction) | Documented as breaking, in the driver's upgrade notes and pg-drizzle's README; not worked around | Source (phase 5: measured on 0.6.4 against 0.3.16 through pg-drizzle; re-checked on bare PGlite 0.6.4) + packet §3 |
+| pg-sequelize `bind` serialisation | `pg` serialises `bind` values, as in production; documented, not pinned by a test (the stored wall time depends on the test process's time zone) | Source (phase 5: a `Date` into `timestamp` stored `02:00` in Asia/Jerusalem on 3.0, `00:00` on 2.x; `timestamptz` identical) |
+| Startup failures on the no-options and unknown-version paths | Pinned by two scenarios that replace a module in the test, because neither path is reachable through real PGlite | Source (phase 5: the `options?.loadDataDir` and version-lookup `catch` mutants survived) |
 | Fold: pglite-driver.md Out-of-scope row "Validating `loadDataDir`" | Replace it: on 0.6 a non-datadir `Blob` rejects with the version hint instead of starting an empty database | Source (0.6.3 experiment) |
 | Fold: pg-drizzle.md Decisions row "`@electric-sql/pglite`" | Peer `^0.6.3`, equal to the driver's range, also a devDependency | Asked (user, 2026-12-22) |
 | `PGLITE_SAFE_OPTIONS`, `syncModels`'s `showIndex` stub | Kept unchanged; proving them dead is deferred | Requested scope (P15 lists them as open; nothing requests removal) |
@@ -508,6 +550,7 @@ pg-sequelize's adapter correctly".
 | `pgliteTypes` and the rest of pg-kysely's surface | Unchanged |
 | Sequelize v7 | Unchanged: `dialectModule` is still the seam |
 | A `bind` value `pg` cannot serialise (circular object, throwing `toPostgres`) | That statement rejects as in production, and the next statement on the adapter rejects with `invalid message format`: pglite 0.6.4's protocol serialiser writes `bind`'s first fields into a buffer it shares across messages before converting values, and pg's `close` + `sync` recovery uses another buffer. 2.x converted values inside `pglite.query`, before any message. Documented in the README's Known limitations; pre-converting values in pg-sequelize, and reporting upstream, are follow-ups |
+| `rig.close()` settling calls left pending, so a transaction they hold open ends | pg-drizzle teardown waits until the hook timeout if a test leaves a call pending inside `adapter.transaction`; pg-sequelize already waited in 2.x (Sequelize's pool drain). Fixing it changes core's close semantics for every adapter |
 | Reporting the node-postgres cross-connection interleave to pglite upstream | pg-sequelize serialises its own clients; another consumer of `createPgConfig` with two connections on one PGlite still hangs |
 | Statements of one Sequelize transaction interleaving with the other Sequelize's statements on PGlite's one session | Unchanged from 2.x: PGlite has one session, so a maintenance statement that runs between a probed transaction's statements runs inside that transaction |
 
@@ -527,7 +570,10 @@ pg-sequelize's adapter correctly".
 2. `packages/pglite-driver/test/integration/*.test.ts`:
    - "the engine is PostgreSQL 19 on database postgres";
    - "an unloadable data directory rejects with the version hint";
-   - "without loadDataDir a startup failure is not wrapped".
+   - "without loadDataDir a startup failure is not wrapped";
+   - "with no options at all a startup failure is not wrapped" and "an
+     unknown pglite version still yields the hint", in a unit test that
+     replaces `@electric-sql/pglite` or `node:module` (`vi.mock`).
 
    These assert on the handle's `maintenance.execute` and on the rejection
    (`message`, `cause`). The expected version is read from the installed
@@ -544,7 +590,7 @@ pg-sequelize's adapter correctly".
    `packages/pg-sequelize/test/integration/probe.test.ts`, "filters by JSONB
    text extraction with integer cast" now expects `customer_id` to be `'2'`
    (`BIGINT`).
-5. `test/docs-truth/docs-truth.test.ts`: the seven README scenarios and the
+5. `test/docs-truth/docs-truth.test.ts`: the nine README scenarios and the
    APPENDIX scenario.
 6. pg-drizzle's MODIFIED "Package and factory shape": its ranges are
    covered by items 1 and 3, and its existing factory-shape test stays.
