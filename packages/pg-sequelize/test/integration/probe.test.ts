@@ -233,7 +233,9 @@ describe('createProbedSequelizeAdapter', () => {
             );
 
             expect(rows).toHaveLength(1);
-            expect((rows[0] as { customer_id: number }).customer_id).toBe(2);
+            // customer_id is BIGINT (int8): pg returns it as a string, as against
+            // a production Postgres (delta P15).
+            expect((rows[0] as { customer_id: string }).customer_id).toBe('2');
         });
 
         it('seeds and queries complex JSONB conditions', async () => {

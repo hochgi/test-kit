@@ -11,6 +11,13 @@
  * items 9 and 10) floors s3's core peer at ^2.1.0 and adds the "manifests"
  * scenario.
  *
+ * Delta docs/internal/spec/deltas/P15-pglite-0.6.md (acceptance item 1) moves
+ * the five PGlite-family packages to major 3 ("manifests are on their
+ * family's major" replaces "all manifests are on major 2"), floors the
+ * pglite-driver sibling range at ^3.0.0, and adds "The PGlite family resolves
+ * one pglite 0.6 copy" and "pg-sequelize depends on pg, not on
+ * pglite-pg-adapter".
+ *
  * Reads the manifests off disk rather than through a resolver, so a stale
  * node_modules tree cannot make this pass.
  */
@@ -24,13 +31,13 @@ const packagesDir = path.join(repoRoot, 'packages');
 
 const CORE = '@hochgi/test-kit';
 /**
- * Each sibling range is floored at the lowest minor the dependents use
- * (delta GH-30: the pg-* packages forward `loadDataDir`, which
- * pglite-driver 2.0.x silently ignores).
+ * Each sibling range is a caret on the sibling's current major, floored at the
+ * lowest minor the dependents use (delta P15: the driver's major moved with
+ * pglite 0.6, and the pg-* packages need its pglite 0.6 handle).
  */
 const SIBLING_RANGES = {
     '@hochgi/test-kit-sql': '^2.0.0',
-    '@hochgi/test-kit-pglite-driver': '^2.1.0',
+    '@hochgi/test-kit-pglite-driver': '^3.0.0',
 } as const;
 const SIBLINGS = Object.keys(SIBLING_RANGES) as ReadonlyArray<keyof typeof SIBLING_RANGES>;
 
@@ -51,6 +58,23 @@ const CORE_CONSUMERS = [
 ] as const;
 
 /**
+ * The PGlite family (delta P15): these five moved to major 3 together because
+ * pglite 0.6 changes the database engine and the public `PGlite` type for all
+ * of them at once. Every other package under packages/ stays on major 2.
+ */
+const PGLITE_FAMILY = ['pg-drizzle', 'pg-knex', 'pg-kysely', 'pg-sequelize', 'pglite-driver'] as const;
+
+/** The packages that take `@electric-sql/pglite` as a regular dependency (pg-drizzle peers it instead). */
+const PGLITE_DEPENDENTS = ['pglite-driver', 'pg-kysely', 'pg-knex', 'pg-sequelize'] as const;
+
+const PGLITE = '@electric-sql/pglite';
+const PGLITE_RANGE = '^0.6.3';
+
+function familyMajor(dir: string): '2' | '3' {
+    return (PGLITE_FAMILY as readonly string[]).includes(dir) ? '3' : '2';
+}
+
+/**
  * Each consumer's core peer is floored at the lowest core minor its surface or
  * documented usage needs (delta GH-33: the s3 README attaches `serveS3`, which
  * needs 2.1's widened `attach`).
@@ -66,6 +90,15 @@ interface Manifest {
     readonly devDependencies?: Record<string, string>;
     readonly peerDependencies?: Record<string, string>;
     readonly peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
+    readonly overrides?: Record<string, unknown>;
+}
+
+interface Lockfile {
+    readonly packages: Record<string, { readonly version?: string }>;
+}
+
+function readJson<T>(relativePath: string): T {
+    return JSON.parse(readFileSync(path.join(repoRoot, relativePath), 'utf8')) as T;
 }
 
 function packageDirs(): readonly string[] {
@@ -85,20 +118,29 @@ const manifests = new Map(dirs.map((dir) => [dir, manifest(dir)] as const));
 /**
  * The semantic guarantee is the MAJOR digit, not the exact patch. Each package
  * bumps its own patch independently in the PR that changes it, so the
- * manifests drift apart within 2.x. Asserting an exact "2.0.0" here would turn
- * main red on the next release while proving nothing extra: what stops a consumer on ^1.x auto-pulling the
- * rename is major 2, and what satisfies the siblings' ^2.0.0 peer range is any
- * 2.x. So pin the major and require a valid semver, not a frozen string.
+ * manifests drift apart within a major. Asserting an exact "3.0.0" or "2.0.0"
+ * here would turn main red on the next release while proving nothing extra:
+ * what satisfies the siblings' ^2.0.0 core peer is any core 2.x, and what
+ * satisfies the pg-* packages' ^3.0.0 driver range is any driver 3.x. So pin
+ * each family's major and require a valid semver, not a frozen string.
  */
-describe('Scenario: all manifests are on major 2', () => {
+describe("Scenario: manifests are on their family's major", () => {
     it('there are 14 workspace packages under packages/', () => {
         expect(dirs).toHaveLength(14);
     });
 
-    it.each(dirs)('packages/%s/package.json declares a 2.x version', (dir) => {
-        const version = manifests.get(dir)?.version;
-        expect(version, `packages/${dir} must declare a version`).toMatch(/^\d+\.\d+\.\d+$/);
-        expect(version?.split('.')[0], `packages/${dir} must be on major 2`).toBe('2');
+    it.each(dirs.map((dir) => [dir, familyMajor(dir)] as const))(
+        'packages/%s/package.json declares a %s.x version',
+        (dir, major) => {
+            const version = manifests.get(dir)?.version;
+            expect(version, `packages/${dir} must declare a version`).toMatch(/^\d+\.\d+\.\d+$/);
+            expect(version?.split('.')[0], `packages/${dir} must be on major ${major}`).toBe(major);
+        },
+    );
+
+    it('the packages on major 3 are exactly the five PGlite-family packages', () => {
+        const onThree = dirs.filter((dir) => manifests.get(dir)?.version?.split('.')[0] === '3');
+        expect(onThree).toEqual([...PGLITE_FAMILY].sort());
     });
 
     it('no package is left on a 1.x version', () => {
@@ -133,7 +175,7 @@ describe('Scenario: core is a peer, never a direct dependency', () => {
 });
 
 describe('Scenario: internal sibling ranges are floored at the minor in use', () => {
-    it('every @hochgi/test-kit-sql range is ^2.0.0 and every @hochgi/test-kit-pglite-driver range is ^2.1.0', () => {
+    it('every @hochgi/test-kit-sql range is ^2.0.0 and every @hochgi/test-kit-pglite-driver range is ^3.0.0', () => {
         const offenders: string[] = [];
         for (const dir of dirs) {
             const parsed = manifests.get(dir);
@@ -197,5 +239,74 @@ describe('Scenario: manifests', () => {
         expect(s3?.peerDependencies?.[CORE]).toBe('^2.1.0');
         expect(s3?.peerDependenciesMeta?.['@aws-sdk/s3-request-presigner']?.optional).toBe(true);
         expect(onMajorAtLeast(core?.version, '2.1.0'), `packages/core version ${core?.version}`).toBe(true);
+    });
+});
+
+/**
+ * Delta P15 → "Requirement: The PGlite family resolves one pglite 0.6 copy".
+ * pg-drizzle peers pglite while its own pglite-driver depends on it, so the
+ * two ranges must be the same string for npm to install one copy for both.
+ */
+describe('Requirement: The PGlite family resolves one pglite 0.6 copy', () => {
+    it('Scenario: every pglite range in the family is ^0.6.3', () => {
+        for (const dir of PGLITE_DEPENDENTS) {
+            const parsed = manifests.get(dir);
+            expect(parsed?.dependencies?.[PGLITE], `packages/${dir} dependencies.${PGLITE}`).toBe(PGLITE_RANGE);
+            expect(parsed?.peerDependencies?.[PGLITE], `packages/${dir} peerDependencies.${PGLITE}`).toBeUndefined();
+        }
+        const drizzle = manifests.get('pg-drizzle');
+        expect(drizzle?.peerDependencies?.[PGLITE], `packages/pg-drizzle peerDependencies.${PGLITE}`).toBe(
+            PGLITE_RANGE,
+        );
+        expect(drizzle?.devDependencies?.[PGLITE], `packages/pg-drizzle devDependencies.${PGLITE}`).toBe(PGLITE_RANGE);
+        const example = readJson<Manifest>('examples/pg-drizzle-rls/package.json');
+        expect(example.devDependencies?.[PGLITE], `examples/pg-drizzle-rls devDependencies.${PGLITE}`).toBe(
+            PGLITE_RANGE,
+        );
+    });
+
+    // Green before P15 too (both are ^0.3.2): this guards the pairing, so a
+    // change that moves one range without the other turns it red.
+    it("Scenario: pg-drizzle's pglite peer equals pglite-driver's pglite dependency", () => {
+        const peer = manifests.get('pg-drizzle')?.peerDependencies?.[PGLITE];
+        const dependency = manifests.get('pglite-driver')?.dependencies?.[PGLITE];
+        expect(dependency, `packages/pglite-driver dependencies.${PGLITE}`).toBeDefined();
+        expect(peer).toBe(dependency);
+    });
+
+    it('Scenario: the example links the 3.x workspace pg-drizzle', () => {
+        const example = readJson<Manifest>('examples/pg-drizzle-rls/package.json');
+        expect(example.dependencies?.['@hochgi/test-kit-pg-drizzle']).toBe('^3.0.0');
+    });
+
+    it("Scenario: pg-kysely's dialect admits pglite 0.6", () => {
+        expect(manifests.get('pg-kysely')?.dependencies?.['kysely-pglite-dialect']).toBe('^1.5.0');
+    });
+
+    it('Scenario: the lockfile holds one pglite copy and the root does not override it', () => {
+        const root = readJson<Manifest>('package.json');
+        expect(root.overrides?.[PGLITE], `root overrides.${PGLITE}`).toBeUndefined();
+
+        const lockPackages = readJson<Lockfile>('package-lock.json').packages;
+        const entries = Object.keys(lockPackages).filter((key) => key.endsWith(`node_modules/${PGLITE}`));
+        expect(entries).toEqual([`node_modules/${PGLITE}`]);
+        const version = lockPackages[`node_modules/${PGLITE}`]?.version;
+        expect(version?.startsWith('0.6.'), `lockfile node_modules/${PGLITE} version ${String(version)}`).toBe(true);
+    });
+});
+
+/**
+ * Delta P15 → "Requirement: pg-sequelize runs Sequelize on pg over PGlite's
+ * node-postgres connection" (the manifest clause).
+ */
+describe("Requirement: pg-sequelize runs Sequelize on pg over PGlite's node-postgres connection (manifest)", () => {
+    it('Scenario: pg-sequelize depends on pg, not on pglite-pg-adapter', () => {
+        const sequelize = manifests.get('pg-sequelize');
+        const ADAPTER = '@middle-management/pglite-pg-adapter';
+        expect(sequelize?.dependencies?.['pg'], 'packages/pg-sequelize dependencies.pg').toBe('^8.23.1');
+        expect(Object.keys(sequelize?.dependencies ?? {}), 'packages/pg-sequelize dependencies').not.toContain(ADAPTER);
+        expect(Object.keys(sequelize?.peerDependencies ?? {}), 'packages/pg-sequelize peerDependencies').not.toContain(
+            ADAPTER,
+        );
     });
 });

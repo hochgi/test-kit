@@ -7,7 +7,7 @@
  * closed in `afterEach`.
  */
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, assert, beforeAll, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { sql } from 'drizzle-orm';
 import { integer, pgTable, serial, text } from 'drizzle-orm/pg-core';
@@ -161,5 +161,34 @@ describe('Requirement: The Drizzle migration journal and reset are documented', 
 
         expect(await publicTables(db, 'gadgets'), 'migrated table after reset').toBe(1);
         expect(await db.adapter.select().from(gadgets)).toEqual([]);
+    });
+});
+
+/** What `promise` rejects with, or `undefined` if it resolved (a resolved adapter is closed with its rig). */
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+    try {
+        await promise;
+    } catch (err) {
+        return err;
+    }
+    return undefined;
+}
+
+describe('Requirement: A data directory PGlite cannot start from fails with a version hint (pg-drizzle)', () => {
+    it('Scenario: each pg-* factory surfaces the hint without bootstrapping', async () => {
+        let bootstraps = 0;
+
+        const error = await rejectionOf(
+            attach({
+                loadDataDir: new Blob([]),
+                bootstrap: async () => {
+                    bootstraps += 1;
+                },
+            }),
+        );
+
+        assert.instanceOf(error, Error, 'createProbedDrizzleAdapter({ loadDataDir: new Blob([]) }) must reject');
+        expect(error.message).toContain('same PGlite version');
+        expect(bootstraps, 'bootstrap invocations').toBe(0);
     });
 });

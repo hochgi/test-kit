@@ -54,7 +54,9 @@ are calls before and after. The Goldilocks boundary does not move.
 `devDependencies`, both at `^0.6.3`. Its peer range SHALL equal
 `packages/pglite-driver`'s dependency range, so npm installs one copy for
 both. `examples/pg-drizzle-rls` SHALL declare it in `devDependencies` at
-`^0.6.3`.
+`^0.6.3`, and SHALL depend on `@hochgi/test-kit-pg-drizzle` at `^3.0.0`, so
+npm keeps linking the workspace pg-drizzle instead of fetching a published
+2.x whose pglite peer is `^0.3.2`.
 
 `packages/pg-kysely` SHALL depend on `kysely-pglite-dialect` at `^1.5.0`,
 the first release whose peer range admits pglite 0.6.
@@ -70,6 +72,10 @@ entry, at `node_modules/@electric-sql/pglite`, on version `0.6.x`.
 #### Scenario: pg-drizzle's pglite peer equals pglite-driver's pglite dependency
 - **WHEN** both manifests are parsed
 - **THEN** `pg-drizzle`'s `peerDependencies["@electric-sql/pglite"]` is the same string as `pglite-driver`'s `dependencies["@electric-sql/pglite"]`
+
+#### Scenario: the example links the 3.x workspace pg-drizzle
+- **WHEN** `examples/pg-drizzle-rls/package.json` is parsed
+- **THEN** `dependencies["@hochgi/test-kit-pg-drizzle"]` is `^3.0.0`
 
 #### Scenario: pg-kysely's dialect admits pglite 0.6
 - **WHEN** `packages/pg-kysely/package.json` is parsed
@@ -184,8 +190,12 @@ statement`.
 - **THEN** `probe.calls` holds, in order, a statement starting `WITH ranges AS` (the `pg_type` range lookup), then `SHOW SERVER_VERSION`, then `select 1`
 
 #### Scenario: a query after the pool reaps an idle client succeeds
-- **WHEN** the adapter has run one statement, then sits idle for 1500 ms (the pool's `idle` is 1000 ms), then runs `select 1::int as one` through the probed `adapter`
+- **WHEN** the adapter has run one statement, then sits idle for 2500 ms, then runs `select 1::int as one` through the probed `adapter`. The pool's `idle` is 1000 ms, and the pool evicts on a 1000 ms timer checked against wall-clock time, so a reap is only certain after 2000 ms
 - **THEN** the query resolves to `[{ one: 1 }]`
+
+#### Scenario: the maintenance Sequelize parses BIGINT as a string too
+- **WHEN** a `BIGINT` column holding `2` is read through the maintenance path (`bootstrap`'s Sequelize, or `seed`'s)
+- **THEN** the value is `'2'`
 
 #### Scenario: a raw multi-statement query without replacements succeeds
 - **WHEN** the SUT runs `adapter.query('select 1; select 2')` through the probed `adapter`
@@ -230,6 +240,10 @@ as `^0.6.3`.
 - **WHEN** `packages/pglite-driver/README.md` is read
 - **THEN** it has a heading containing `Upgrading to 3.0`, and that section mentions `template1`, `postgres`, `loadDataDir` and `contrib`
 
+#### Scenario: the upgrade notes name both engines
+- **WHEN** the "Upgrading to 3.0" section of `packages/pglite-driver/README.md` is read
+- **THEN** it contains `17.5` and `19.0`
+
 #### Scenario: the four pg-* READMEs link to the upgrade notes
 - **WHEN** each pg-* README is read
 - **THEN** it contains a link whose target includes `pglite-driver/README.md`
@@ -240,7 +254,7 @@ as `^0.6.3`.
 
 #### Scenario: pg-sequelize's README describes the node-postgres path
 - **WHEN** `packages/pg-sequelize/README.md` is read
-- **THEN** it contains `@electric-sql/pglite/node-postgres` and `setTypeParser`, and does not contain `pglite-pg-adapter`
+- **THEN** it contains `@electric-sql/pglite/node-postgres`, `setTypeParser`, `BIGINT` and `multi-statement`, and does not contain `pglite-pg-adapter`
 
 ### Requirement: APPENDIX names pg-sequelize's adapter correctly (docs-truth.md)
 `APPENDIX.md` SHALL describe the chosen Sequelize path as `pg` over
@@ -406,6 +420,8 @@ and the pg-* factory rejects before any bootstrap.
 | Startup failure without `loadDataDir` | Propagates unchanged | Source (0.6.3 experiment: an extension whose `setup` throws rejects `waitReady` with that error) |
 | PG 19 pinned by a test | Yes, so drift is a deliberate change | Requested (P15: make Postgres drift visible) |
 | README version statements | Five READMEs; upgrade notes in pglite-driver's README | Requested (P15 mitigation 1) |
+| Reap scenario wait | 2500 ms, not 1500 ms | Source (phase 2: sequelize-pool evicts on a 1000 ms `setTimeout` but compares wall-clock `Date.now()`, so a reap can slip to +2000 ms) |
+| Example's pg-drizzle range | `^3.0.0`, so the workspace copy stays linked | Source (phase 2: `^2.0.0` would fetch the published 2.x with a `^0.3.2` pglite peer) |
 | Lockfile | One copy; regenerating needs `npm dedupe`, because a plain install keeps a stale root 0.3.16 pinned by drizzle-orm's optional peer | Source (spike) |
 | pg-drizzle "Parked call vs SUT timeout" row (cites a 0.3.16 experiment) | Still holds: "a timeout thrown inside the transaction frees PGlite" is green on 0.6.3. The "outside the callback" half stays README-only | Source (pg-drizzle suite on 0.6.3, spike) |
 
@@ -436,8 +452,9 @@ pg-sequelize's adapter correctly".
      on major 2";
    - the MODIFIED sibling-range scenario (`^3.0.0` for
      `@hochgi/test-kit-pglite-driver`);
-   - the four "PGlite family resolves one pglite 0.6 copy" scenarios
-     (manifests, root `package.json`, `package-lock.json`);
+   - the five "PGlite family resolves one pglite 0.6 copy" scenarios
+     (manifests, the example's pg-drizzle range, root `package.json`,
+     `package-lock.json`);
    - "pg-sequelize depends on pg, not on pglite-pg-adapter".
 
    It asserts on parsed JSON only.
@@ -453,12 +470,12 @@ pg-sequelize's adapter correctly".
    "each pg-* factory surfaces the hint without bootstrapping". It asserts
    on the factory's rejection and the bootstrap counter.
 4. `packages/pg-sequelize/test/integration/node-postgres.test.ts` (new): the
-   seven behaviour scenarios of the pg-sequelize requirement. It asserts on
+   nine behaviour scenarios (the manifest scenario lives in item 1) of the pg-sequelize requirement. It asserts on
    the probed `adapter`'s results and on `probe.calls`. Also, in
    `packages/pg-sequelize/test/integration/probe.test.ts`, "filters by JSONB
    text extraction with integer cast" now expects `customer_id` to be `'2'`
    (`BIGINT`).
-5. `test/docs-truth/docs-truth.test.ts`: the five README scenarios and the
+5. `test/docs-truth/docs-truth.test.ts`: the six README scenarios and the
    APPENDIX scenario.
 6. pg-drizzle's MODIFIED "Package and factory shape": its ranges are
    covered by items 1 and 3, and its existing factory-shape test stays.

@@ -892,6 +892,93 @@ describe("pg-kysely's dialect dependency is named correctly", () => {
 });
 
 /**
+ * Delta P15 → "Requirement: The family READMEs state the PGlite and Postgres
+ * versions" and "Requirement: APPENDIX names pg-sequelize's adapter correctly
+ * (docs-truth.md)".
+ */
+const PG_ADAPTER_DIRS = ['pg-drizzle', 'pg-kysely', 'pg-knex', 'pg-sequelize'] as const;
+const PGLITE_FAMILY_DIRS = ['pglite-driver', ...PG_ADAPTER_DIRS] as const;
+
+function packageReadme(dir: string): string {
+    return readUtf8(path.join(repoRoot, 'packages', dir, 'README.md'));
+}
+
+/** Every markdown link target, relative or absolute (unlike `relativeMarkdownTargets`). */
+function markdownLinkTargets(markdown: string): string[] {
+    return [...markdown.matchAll(/\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)].map((match) => match[1] ?? '');
+}
+
+/** The section under the first heading containing `text`, or `''` when there is no such heading. */
+function sectionUnderHeadingContaining(markdown: string, text: string): string {
+    const heading = markdown.split('\n').find((line) => /^#{1,6}\s/.test(line) && line.includes(text));
+    return heading === undefined ? '' : markdownSection(markdown, heading);
+}
+
+describe('Requirement: The family READMEs state the PGlite and Postgres versions', () => {
+    it('Scenario: every family README states the versions', () => {
+        const missing = PGLITE_FAMILY_DIRS.flatMap((dir) => {
+            const readme = packageReadme(dir);
+            return ['^0.6.3', 'PostgreSQL 19']
+                .filter((phrase) => !readme.includes(phrase))
+                .map((phrase) => `packages/${dir}/README.md lacks ${phrase}`);
+        });
+        expect(missing).toEqual([]);
+    });
+
+    it("Scenario: pglite-driver's README carries the upgrade notes", () => {
+        const section = sectionUnderHeadingContaining(packageReadme('pglite-driver'), 'Upgrading to 3.0');
+        expect(section, 'packages/pglite-driver/README.md must have an "Upgrading to 3.0" heading').not.toEqual('');
+        for (const term of ['template1', 'postgres', 'loadDataDir', 'contrib']) {
+            expect(section, `the "Upgrading to 3.0" section mentions ${term}`).toMatch(new RegExp(`\\b${term}\\b`));
+        }
+    });
+
+    it('Scenario: the four pg-* READMEs link to the upgrade notes', () => {
+        const unlinked = PG_ADAPTER_DIRS.filter(
+            (dir) =>
+                !markdownLinkTargets(packageReadme(dir)).some((target) => target.includes('pglite-driver/README.md')),
+        );
+        expect(unlinked, 'pg-* READMEs with no link to pglite-driver/README.md').toEqual([]);
+    });
+
+    it("Scenario: pg-drizzle's Install names the 0.6 peer", () => {
+        const readme = packageReadme('pg-drizzle');
+        const install = markdownSection(readme, '## Install');
+        expect(install, 'packages/pg-drizzle/README.md must have an "## Install" section').not.toEqual('');
+        expect(install, 'Install names the pglite peer').toContain('@electric-sql/pglite');
+        expect(install, 'Install gives the pglite peer range').toContain('^0.6.3');
+        expect(readme, 'the README no longer gives the 0.3 range').not.toContain('^0.3.2');
+    });
+
+    it("Scenario: pg-sequelize's README describes the node-postgres path", () => {
+        const readme = packageReadme('pg-sequelize');
+        expect(readme).toContain('@electric-sql/pglite/node-postgres');
+        expect(readme).toContain('setTypeParser');
+        expect(readme).not.toContain('pglite-pg-adapter');
+    });
+
+    // Scenarios added to the delta after phase 2 (upgrade-notes item 1,
+    // and two of pg-sequelize's README statements).
+    it('Scenario: the upgrade notes name both engines (and pg-sequelize states BIGINT and multi-statement behaviour)', () => {
+        const upgrade = sectionUnderHeadingContaining(packageReadme('pglite-driver'), 'Upgrading to 3.0');
+        expect(upgrade, 'the upgrade notes name PostgreSQL 17.5').toMatch(/\b17\.5\b/);
+        expect(upgrade, 'the upgrade notes name PostgreSQL 19.0').toMatch(/\b19\.0\b/);
+        const sequelize = packageReadme('pg-sequelize');
+        expect(sequelize, 'pg-sequelize README states how BIGINT comes back').toMatch(/\bBIGINT\b/);
+        expect(sequelize, 'pg-sequelize README states raw multi-statement queries work').toMatch(
+            /multi-statement|multiple statements/i,
+        );
+    });
+});
+
+describe("Requirement: APPENDIX names pg-sequelize's adapter correctly", () => {
+    it('Scenario: APPENDIX names the node-postgres path', () => {
+        expect(appendix).toContain('@electric-sql/pglite/node-postgres');
+        expect(appendix).not.toContain('pglite-pg-adapter');
+    });
+});
+
+/**
  * Delta P14 adds a fourteenth published package. `publishedPackages` is read
  * from `git ls-files`, so an uncommitted package directory is invisible to it;
  * the explicit checks below name the new package independently of the index.

@@ -5,7 +5,7 @@
  * in `afterEach`. pg-knex exposes no PGlite handle, so unprobed state is
  * observed through `seed`'s maintenance path and the bootstrap's own reads.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, assert, beforeAll, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import type { Knex } from 'knex';
 import { createRig, type Rig } from '@hochgi/test-kit';
@@ -110,5 +110,34 @@ describe('Requirement: pg-* adapters forward loadDataDir (pg-knex)', () => {
         expect(db.probe.calls).toHaveLength(1);
         expect(db.probe.calls[0]?.sql).toMatch(/^select\b.*"widgets"/i);
         expect(rows, 'the select runs against the loaded database').toEqual([SNAPSHOT_ROW, SEEDED_ROW]);
+    });
+});
+
+/** What `promise` rejects with, or `undefined` if it resolved (a resolved adapter is closed with its rig). */
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+    try {
+        await promise;
+    } catch (err) {
+        return err;
+    }
+    return undefined;
+}
+
+describe('Requirement: A data directory PGlite cannot start from fails with a version hint (pg-knex)', () => {
+    it('Scenario: each pg-* factory surfaces the hint without bootstrapping', async () => {
+        let bootstraps = 0;
+
+        const error = await rejectionOf(
+            attach({
+                loadDataDir: new Blob([]),
+                bootstrap: async () => {
+                    bootstraps += 1;
+                },
+            }),
+        );
+
+        assert.instanceOf(error, Error, 'createProbedKnexAdapter({ loadDataDir: new Blob([]) }) must reject');
+        expect(error.message).toContain('same PGlite version');
+        expect(bootstraps, 'bootstrap invocations').toBe(0);
     });
 });
