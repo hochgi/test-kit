@@ -55,15 +55,83 @@ export function buildSequelizeConfig(
 }
 
 /**
+ * Take PGlite's query lock, the one `pglite.query` and `pglite.exec` wait on,
+ * and resolve with the function that gives it back. The lock stays taken
+ * until that function is called. `runExclusive` rejects only if the lock is
+ * cancelled before it is taken, and then so does this.
+ */
+function takeQueryLock(pglite: PGlite): Promise<() => void> {
+    return new Promise((taken, failed) => {
+        pglite
+            .runExclusive(
+                () =>
+                    new Promise<void>((release) => {
+                        taken(() => {
+                            release();
+                        });
+                    }),
+            )
+            .catch(failed);
+    });
+}
+
+/**
+ * `pglite` as one node-postgres connection should see it: its statements run
+ * one at a time on the instance, each statement's protocol messages back to
+ * back. pglite's node-postgres connection sends every protocol message
+ * (parse, bind, execute, sync, or a simple query) as its own
+ * `execProtocolStream` call, outside PGlite's query lock, so two connections
+ * on one instance would interleave messages in PGlite's one session.
+ *
+ * Here the first message of a statement takes the query lock, and the reply
+ * that carries the statement's `ReadyForQuery` (or a failed call) gives it
+ * back. Postgres answers every simple query and every sync with exactly one
+ * `ReadyForQuery`, also after an error, so the lock spans exactly one
+ * statement, and is only taken once a message is actually sent. A
+ * connection awaits each `execProtocolStream` call before it makes the next,
+ * as it must to keep its messages in order, so `release` is never raced.
+ * Every other member is the instance's own, bound to it.
+ */
+function oneStatementAtATime(pglite: PGlite): PGlite {
+    let release: (() => void) | undefined;
+    const endStatement = (): void => {
+        release?.();
+        release = undefined;
+    };
+    const execProtocolStream: PGlite['execProtocolStream'] = async (message, options) => {
+        release ??= await takeQueryLock(pglite);
+        let replies: Awaited<ReturnType<PGlite['execProtocolStream']>>;
+        try {
+            replies = await pglite.execProtocolStream(message, options);
+        } catch (err) {
+            endStatement();
+            throw err;
+        }
+        if (replies.some((reply) => reply.name === 'readyForQuery')) endStatement();
+        return replies;
+    };
+    return new Proxy(pglite, {
+        get(target, property) {
+            if (property === 'execProtocolStream') return execProtocolStream;
+            const value: unknown = Reflect.get(target, property, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+}
+
+/**
  * The `pg.Client` options Sequelize built, plus a fresh PGlite node-postgres
  * connection on `pglite`. `connection` is a `pg.Client` option that
  * `@types/pg` does not declare: given one, the client speaks the Postgres
  * protocol over it instead of opening a socket. Sequelize's pool ends idle
  * clients and builds new ones, so each client needs its own connection;
- * ending one does not close the PGlite instance.
+ * ending one does not close the PGlite instance. Every connection runs its
+ * statements under PGlite's query lock (see `oneStatementAtATime`), so the
+ * probed and the maintenance clients, and direct `pglite.query` calls, never
+ * interleave.
  */
 function pgliteClientConfig(pglite: PGlite, config?: pg.ClientConfig): pg.ClientConfig {
-    const withConnection = { ...config, connection: createPgConfig(pglite).connection };
+    const withConnection = { ...config, connection: createPgConfig(oneStatementAtATime(pglite)).connection };
     return withConnection;
 }
 
