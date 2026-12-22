@@ -92,6 +92,12 @@ export async function createProbedDrizzleAdapter<TSchema extends Record<string, 
             await options.bootstrap(maintenance);
         },
 
-        close: () => driver.close(),
+        async close() {
+            // PGlite's close() waits for an open transaction, and a call still
+            // pending inside adapter.transaction(...) holds one open. Rejecting
+            // every pending call first lets that transaction roll back.
+            sqlAdapter.probe.drainAndReject(new Error('pg-drizzle: closed while this call was pending'));
+            await driver.close();
+        },
     };
 }
