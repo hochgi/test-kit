@@ -14,14 +14,28 @@ export interface ProbedPgliteOptions {
     readonly role?: string;
 }
 
+export interface ProbedPglite {
+    /** The probed client handed to `drizzle()`. */
+    readonly client: PGlite;
+    /**
+     * Reject, with `error`, every call recorded through a transaction's
+     * client that is neither settled nor forwarded yet. Those are the calls
+     * that hold a PGlite transaction open; a call recorded outside a
+     * transaction, or one whose forward has started, is left alone.
+     */
+    rejectHeldTransactionCalls(error: Error): void;
+}
+
 /**
  * A pass-through Proxy over the PGlite instance. `query()` routes through the
  * probe; `transaction(cb)` runs the real transaction and hands `cb` a tx client
  * whose `query()` is probed the same way. BEGIN/COMMIT/ROLLBACK and the role
  * statement go straight to PGlite and are never calls.
  */
-export function createProbedPglite(options: ProbedPgliteOptions): PGlite {
+export function createProbedPglite(options: ProbedPgliteOptions): ProbedPglite {
     const { pglite, getRoot } = options;
+    // Calls recorded through a transaction's client, each until its forward starts.
+    const heldInTransaction = new WeakSet<QueryCall>();
     const setRole = options.role === undefined ? undefined : `SET LOCAL ROLE ${quoteIdentifier(options.role)}`;
     const enter = async (tx: Transaction): Promise<void> => {
         if (setRole !== undefined) await tx.query(setRole);
@@ -42,12 +56,19 @@ export function createProbedPglite(options: ProbedPgliteOptions): PGlite {
             return callback(
                 passThrough(
                     tx,
-                    probedQuery(getRoot, (sql, params, opts) => tx.query(sql, params, opts)),
+                    probedQuery(getRoot, (sql, params, opts) => tx.query(sql, params, opts), heldInTransaction),
                 ),
             );
         });
 
-    return passThrough(pglite, probedQuery(getRoot, runTopLevel), transaction);
+    return {
+        client: passThrough(pglite, probedQuery(getRoot, runTopLevel), transaction),
+        rejectHeldTransactionCalls(error) {
+            getRoot()
+                .probe.filter((call) => heldInTransaction.has(call), 'held inside a transaction')
+                .drainAndReject(error);
+        },
+    };
 }
 
 /** SqlDriver over the probed client: application queries go through the probe; reset/close hit the handle. */
@@ -62,9 +83,20 @@ export function createDrizzleSqlDriver(handle: PgliteHandle, probed: PGlite): Sq
     };
 }
 
-function probedQuery(getRoot: GetRoot, run: RunQuery): QueryFn {
-    const query = (sql: string, params?: unknown[], opts?: QueryOptions): Promise<unknown> =>
-        getRoot().recordCall({ sql, parameters: [...(params ?? [])] }, () => run(sql, params, opts));
+/**
+ * A probed `query()`. With `held`, each call is in `held` from before it is
+ * recorded (a forward rule can start it during `recordCall`) until its
+ * forward starts.
+ */
+function probedQuery(getRoot: GetRoot, run: RunQuery, held?: WeakSet<QueryCall>): QueryFn {
+    const query = (sql: string, params?: unknown[], opts?: QueryOptions): Promise<unknown> => {
+        const call: QueryCall = { sql, parameters: [...(params ?? [])] };
+        held?.add(call);
+        return getRoot().recordCall(call, () => {
+            held?.delete(call);
+            return run(sql, params, opts);
+        });
+    };
     // Forward resolves with PGlite's own Results; answer(value) is a documented
     // pass-through, so the caller's value stands in for Results unchanged.
     return query as QueryFn;

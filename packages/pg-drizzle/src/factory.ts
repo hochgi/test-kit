@@ -1,9 +1,15 @@
 import { drizzle, type PgliteDatabase } from 'drizzle-orm/pglite';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import type { Duration, ProbeRoot, ProbedAdapterWithLifecycle, Rig } from '@hochgi/test-kit';
-import { createProbedSqlAdapter, type QueryCall, type QueryPendingCall, type QueryProbe } from '@hochgi/test-kit-sql';
+import {
+    createProbedSqlAdapter,
+    type QueryCall,
+    type QueryPendingCall,
+    type QueryProbe,
+    type SqlDriver,
+} from '@hochgi/test-kit-sql';
 import { createPgliteHandle, type PgliteHandle } from '@hochgi/test-kit-pglite-driver';
-import { createDrizzleSqlDriver, createProbedPglite } from './driver.js';
+import { createDrizzleSqlDriver, createProbedPglite, type ProbedPglite } from './driver.js';
 
 export interface CreateProbedDrizzleAdapterOptions<TSchema extends Record<string, unknown> = Record<string, never>> {
     readonly harness: Rig;
@@ -57,7 +63,7 @@ export async function createProbedDrizzleAdapter<TSchema extends Record<string, 
     // reaches the root through this closure; no query runs before construction ends.
     const getRoot = (): ProbeRoot<QueryCall, QueryPendingCall> => sqlAdapter.probeRoot;
     const probed = createProbedPglite({ pglite: handle.pglite, getRoot, role: options.role });
-    const driver = createDrizzleSqlDriver(handle, probed);
+    const driver = createDrizzleSqlDriver(handle, probed.client);
     const sqlAdapter = createProbedSqlAdapter({
         harness: options.harness,
         defaultTimeout: options.defaultTimeout,
@@ -65,7 +71,7 @@ export async function createProbedDrizzleAdapter<TSchema extends Record<string, 
     });
 
     const config = options.schema === undefined ? {} : { schema: options.schema };
-    const adapter = drizzle<TSchema>(probed, config);
+    const adapter = drizzle<TSchema>(probed.client, config);
     // Bootstrap, seed and reset run unprobed, as PGlite's owner role.
     const maintenance = drizzle<TSchema>(handle.pglite, config);
 
@@ -92,12 +98,25 @@ export async function createProbedDrizzleAdapter<TSchema extends Record<string, 
             await options.bootstrap(maintenance);
         },
 
-        async close() {
-            // PGlite's close() waits for an open transaction, and a call still
-            // pending inside adapter.transaction(...) holds one open. Rejecting
-            // every pending call first lets that transaction roll back.
-            sqlAdapter.probe.drainAndReject(new Error('pg-drizzle: closed while this call was pending'));
-            await driver.close();
-        },
+        close: () => closeInOrder(sqlAdapter.probeRoot, probed, driver),
     };
+}
+
+/**
+ * `close()`, in the order PGlite 0.6 needs, since its `close()` waits for an
+ * open transaction. Disposing the probe first makes a statement recorded from
+ * now on (a transaction queued behind a held one, a savepoint rollback, a
+ * retry) reject with `Harness is closed.` instead of parking. Rejecting the
+ * calls held inside a transaction then lets those transactions roll back.
+ * A call held outside a transaction stays unsettled, and a statement whose
+ * forward has started settles with its own result.
+ */
+async function closeInOrder(
+    root: ProbeRoot<QueryCall, QueryPendingCall>,
+    probed: ProbedPglite,
+    driver: SqlDriver,
+): Promise<void> {
+    root.dispose();
+    probed.rejectHeldTransactionCalls(new Error('pg-drizzle: closed while this call was pending'));
+    await driver.close();
 }
