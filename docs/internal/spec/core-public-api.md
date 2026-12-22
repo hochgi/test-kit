@@ -297,22 +297,34 @@ Rung (hochgi/test-kit#55): source.
 - **AND** when every assertion holds, every test in that file passes, and the
   run exits zero
 
-### Requirement: Every workspace package is on major version 2
-All 14 workspace packages under `packages/` SHALL declare a version on major
-`2`. The requirement is the **major digit**, not an exact patch.
+### Requirement: Every workspace package is on its family's major
+The five PGlite-family packages (`pglite-driver`, `pg-drizzle`, `pg-kysely`,
+`pg-knex` and `pg-sequelize`) SHALL declare a version on major `3`. The
+other nine workspace packages under `packages/` SHALL declare a version on
+major `2`. No package SHALL be on `1.x`. The requirement is the **major
+digit**, not an exact patch.
 
-Each package bumps its own patch in the PR that changes it, so manifests drift
-apart within 2.x. Major `2` is what carries the guarantee: it
-is what a consumer's `^1.x` caret refuses, and any 2.x satisfies a sibling's
-`^2.0.0` peer range. (`s3`'s floor is `^2.1.0`; see the peer requirement below.)
+Each package bumps its own patch in the PR that changes it, so manifests
+drift apart within a major. The PGlite family moved to 3 together (P15)
+because pglite 0.6 changes the database engine and the public `PGlite` type
+for all five at once. Core stays on 2: any 2.x still satisfies the `^2.0.0`
+peer range every sibling declares, the pg-* packages included.
 
-**Do not pin an exact version string in a spec or a test.** CI moves the patch
-out from under it, and main goes red on the next merge.
+**Do not pin an exact version string in a spec or a test.** CI moves the
+patch out from under it, and main goes red on the next merge.
 
-#### Scenario: all manifests are on major 2
+Rung (P15, hochgi/test-kit#64): requested (P15 §4, user-approved), plus
+source. All five PGlite-family packages went from 2.1.0 to 3.0.0; core and
+the other eight did not move, and the pg-* packages stay on core `^2.0.0`.
+This replaces "Every workspace package is on major version 2" (from P02–P03),
+which `packages/core/test/unit/package-graph.test.ts` enforced for all 14
+packages until P15 replaced its "all manifests are on major 2" scenario.
+Delta preserved at `docs/internal/archive/2026-12-22-P15-pglite-0.6/delta.md`;
+the family's own requirements are in `pglite-driver.md`.
+
+#### Scenario: manifests are on their family's major
 - **WHEN** every `packages/*/package.json` is parsed
-- **THEN** each `version` is a valid `x.y.z` whose major is `2`, and none is on
-  `1.x`
+- **THEN** there are 14, each `version` is a valid `x.y.z`, the five PGlite-family packages are on major `3`, the other nine are on major `2`, and none is on `1.x`
 
 ### Requirement: Core is a peer dependency of every sibling that needs it
 Every package under `packages/` that requires `@hochgi/test-kit` SHALL declare
@@ -328,13 +340,17 @@ This applies to the 12 packages that consume core: `bull`, `kafka`, `mock`,
 `pglite-driver` does not consume core and SHALL NOT gain a dependency on it.
 
 Sibling-to-sibling workspace dependencies (`@hochgi/test-kit-sql`,
-`@hochgi/test-kit-pglite-driver`) SHALL be caret ranges on major 2, floored
-at the lowest minor whose surface the dependent package uses, and SHALL
-remain in `dependencies`. Today that is `@hochgi/test-kit-sql` at `^2.0.0`
-and `@hochgi/test-kit-pglite-driver` at `^2.1.0` (the four pg-* packages
-forward `loadDataDir`, which 2.0.x silently ignores). They are safe in
-`dependencies` because core is a peer of `sql`, so no nested core can appear
-beneath it.
+`@hochgi/test-kit-pglite-driver`) SHALL be caret ranges on the sibling's
+current major, floored at the lowest minor whose surface the dependent package
+uses, and SHALL remain in `dependencies`. Today that is `@hochgi/test-kit-sql`
+at `^2.0.0`, and `@hochgi/test-kit-pglite-driver` at `^3.0.0` (P15: the
+driver's major moved with pglite 0.6; the four pg-* packages need its
+pglite 0.6 handle). They are safe in `dependencies` because core is a peer of
+`sql`, so no nested core can appear beneath it.
+
+Rung (P15): requested (P15 §4, user-approved). The pg-* packages keep core at
+`^2.0.0` and take the driver at `^3.0.0`. Before P15 the driver range was
+`^2.1.0`, floored by GH-30 because 2.0.x silently ignores `loadDataDir`.
 
 `examples/grpc-client` and `examples/pg-drizzle-rls` are private workspace
 **consumers**, not plugins, and each
@@ -361,7 +377,7 @@ nested copy. Two Rig implementations in one process share no probe registry, so 
 
 #### Scenario: internal sibling ranges are floored at the minor in use
 - **WHEN** each `packages/*/package.json` is parsed
-- **THEN** every `@hochgi/test-kit-sql` range is `^2.0.0`, every `@hochgi/test-kit-pglite-driver` range is `^2.1.0`, and neither appears in `peerDependencies`
+- **THEN** every `@hochgi/test-kit-sql` range is `^2.0.0`, every `@hochgi/test-kit-pglite-driver` range is `^3.0.0`, and neither appears in `peerDependencies`
 
 ### Requirement: The two senses of "harness" stay separated
 "Harness" names two unrelated things in this repository: the library's former

@@ -11,12 +11,13 @@
  * items 9 and 10) floors s3's core peer at ^2.1.0 and adds the "manifests"
  * scenario.
  *
- * Delta docs/internal/spec/deltas/P15-pglite-0.6.md (acceptance item 1) moves
- * the five PGlite-family packages to major 3 ("manifests are on their
- * family's major" replaces "all manifests are on major 2"), floors the
- * pglite-driver sibling range at ^3.0.0, and adds "The PGlite family resolves
- * one pglite 0.6 copy" and "pg-sequelize depends on pg, not on
- * pglite-pg-adapter".
+ * Delta P15, archived at docs/internal/archive/2026-12-22-P15-pglite-0.6/delta.md
+ * (acceptance item 1), moves the five PGlite-family packages to major 3
+ * ("manifests are on their family's major" replaces "all manifests are on
+ * major 2"), floors the pglite-driver sibling range at ^3.0.0, and adds "The
+ * PGlite family resolves one pglite 0.6 copy" and "pg-sequelize depends on
+ * pg, not on pglite-pg-adapter". These requirements now live in
+ * docs/internal/spec/core-public-api.md and docs/internal/spec/pglite-driver.md.
  *
  * Reads the manifests off disk rather than through a resolver, so a stale
  * node_modules tree cannot make this pass.
