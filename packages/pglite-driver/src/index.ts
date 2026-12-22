@@ -104,15 +104,15 @@ function toPgliteOptions(options?: CreatePgliteHandleOptions): PGliteOptions | u
 }
 
 /**
- * The `version` of the `@electric-sql/pglite` copy this module imports.
- * pglite's `exports` map does not expose `./package.json`, so resolve its
- * entry point from here and walk up to the first `package.json` that names
- * it. Node resolves a bare specifier through that package's root, so the walk
- * ends there; it only reaches the filesystem root if something other than
- * Node's resolver placed the entry, and then the version is unknown rather
- * than an error that would hide PGlite's own.
+ * The `version` of the `@electric-sql/pglite` copy this module imports, or
+ * `undefined` when no `package.json` on the way up names it. pglite's
+ * `exports` map does not expose `./package.json`, so resolve its entry point
+ * from here and walk up to the first `package.json` that names it. Node
+ * resolves a bare specifier through that package's root, so the walk ends
+ * there; it only reaches the filesystem root if something other than Node's
+ * resolver placed the entry. Resolving, reading or parsing can throw.
  */
-function installedPgliteVersion(): string {
+function findPgliteVersion(): string | undefined {
     const entry = createRequire(import.meta.url).resolve(PGLITE);
     for (let dir = path.dirname(entry); dir !== path.dirname(dir); dir = path.dirname(dir)) {
         const manifest = path.join(dir, 'package.json');
@@ -123,7 +123,22 @@ function installedPgliteVersion(): string {
             return parsed.version;
         }
     }
-    return 'of unknown version';
+    return undefined;
+}
+
+/**
+ * The installed pglite version for the version-hint message, or
+ * `'of unknown version'`. It runs while PGlite's own startup error is being
+ * rethrown, so it never throws: an error here would replace PGlite's, and
+ * the hint and its `cause` with it.
+ */
+function installedPgliteVersion(): string {
+    const unknown = 'of unknown version';
+    try {
+        return findPgliteVersion() ?? unknown;
+    } catch {
+        return unknown;
+    }
 }
 
 /**
