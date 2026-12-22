@@ -618,8 +618,11 @@ describe('A zero-mutant Stryker success is a failure', () => {
      * `.stryker-package` = core runs every package's tests (mysql aside), and
      * duration.ts has static mutants that each re-run that whole suite, so this
      * run grows with every package test added anywhere. 180 s was 169 s on a
-     * Node 22 runner before GH-30 added 22 PGlite tests; 300 s matches the sql
-     * runner test below.
+     * Node 22 runner before GH-30 added 22 PGlite tests. 300 s then held at
+     * 167-173 s on main, until P15 moved the PGlite family to pglite 0.6 (each
+     * instance boots about 100 ms slower) and added pg-* tests: 236-291 s, then
+     * over 300 s, on Node 22/24 runners (90 s locally). 600 s leaves room for
+     * the suite to keep growing.
      */
     it('duration.ts mutation produces a non-zero mutant count', async () => {
         expect(existsSync(path.join(repoRoot, mutationConfigRelative)), 'vitest.mutation.config.ts must exist').toBe(
@@ -630,7 +633,7 @@ describe('A zero-mutant Stryker success is a failure', () => {
         expect(existsSync(strykerBin), 'stryker must be installed').toBe(true);
         writeStrykerPackage('core');
         rmSync(path.join(repoRoot, 'reports', 'mutation'), { recursive: true, force: true });
-        const result = await spawnTimeout(strykerBin, ['run', '--mutate', 'packages/core/src/duration.ts'], 300_000);
+        const result = await spawnTimeout(strykerBin, ['run', '--mutate', 'packages/core/src/duration.ts'], 600_000);
         expect(result.error, 'duration.ts mutation must not time out').toBeUndefined();
         expect(result.status, 'duration.ts mutation must exit 0').toBe(0);
         const reportRelative = mutationJsonCandidates.find((candidate) => existsSync(path.join(repoRoot, candidate)));
@@ -639,7 +642,7 @@ describe('A zero-mutant Stryker success is a failure', () => {
         const counts = mutantCounts(report);
         expect(counts.total, 'JSON report must record more than 0 mutants').toBeGreaterThan(0);
         expect(counts.killed, 'JSON report must record more than 0 killed mutants').toBeGreaterThan(0);
-    }, 300_000);
+    }, 600_000);
 
     it('the shipped per-package runner instruments and kills mutants for sql', async () => {
         const script = path.join(repoRoot, mutationPackageRelative);
