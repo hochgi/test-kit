@@ -6,8 +6,9 @@ Depends on: nothing; ready for `/spec-to-ship` once the open shape questions are
 Status: shaped 2026-12-13. Updated 2026-12-21: `kysely-pglite-dialect` 1.5.0
 accepts pglite 0.6 (czeidler/kysely-pglite-dialect#12), so pg-sequelize is
 the only blocker left. Later on 2026-12-21: the user chose S1 for pg-sequelize,
-and a spike confirmed it works (section 5). `/spec-to-ship` has not been
-started.
+and a spike confirmed it works (section 5). 2026-12-22: the user decided
+both shape questions, keeping `pg` and pglite as regular dependencies, and
+started `/spec-to-ship`.
 
 Scope: `packages/pglite-driver`, `packages/pg-drizzle`, `packages/pg-kysely`,
 `packages/pg-knex`, `packages/pg-sequelize`, and the private example
@@ -228,7 +229,8 @@ Open for the spec:
   `^8.14.0`. A peer would make a consumer on an older `pg` upgrade their prod
   driver before they could install the kit; with a dependency, npm reuses
   their copy when it is in range and nests a tested one when it is not.
-  Lean: a dependency, with a range CI actually exercises.
+  **Decided (user, 2026-12-22): a regular dependency**, with a range CI
+  actually exercises.
 - **The int8/`numeric` string change.** Update the failing test to `'2'`,
   and state the change in the pg-sequelize README as part of the 3.0.0
   break.
@@ -246,11 +248,11 @@ Open for the spec:
 
 **C with S1: one coordinated major, now unblocked.** Every package moves
 once, every consumer gets one pglite copy, and pg-sequelize leaves an
-unmaintained dependency in the same major. The next step is `/spec-to-ship`
-on this packet, after settling the two open shape questions (`pg` peer or
-dependency, above; the pglite peer question, below).
+unmaintained dependency in the same major. Both shape questions are decided
+(regular dependencies; see above and below), and `/spec-to-ship` runs on
+this packet.
 
-## Open shape question (decide before the spec)
+## Shape question: pglite as a peer (decided: no)
 
 Should `@electric-sql/pglite` become a **peer** of `pglite-driver` and every
 pg-* package, as pg-drizzle already has it? The two shapes differ only when
@@ -277,8 +279,21 @@ change in itself, so it is free inside this major and costs another major
 later. Peers do not fix `file:`-linked local checkouts, which resolve peers
 from the checkout's own `node_modules`.
 
-Lean: a peer at `^0.6.3` on all five packages, each keeping pglite as a
-devDependency.
+**Decided (user, 2026-12-22): keep pglite a regular dependency** of
+pglite-driver, pg-kysely, pg-knex and pg-sequelize. The kit is dev-only, and
+every hazard a duplicate copy causes is loud and caught in tests (a snapshot
+throws at construction, a `PGlite` mismatch fails to compile). A peer would
+only move that error to install time, and every consumer would pay for it.
+pg-drizzle keeps its existing pglite peer. Its range must equal
+pglite-driver's dependency range so npm installs a single copy.
+
+The silent risk that does reach prod is Postgres version drift, and neither
+shape fixes it. Two cheap mitigations ride this change:
+
+1. Each pg-* README states the Postgres major the kit runs.
+2. When construction with `loadDataDir` fails, `createPgliteHandle` rethrows
+   with the kit's pglite version and a hint that the snapshot must come from
+   the same version.
 
 Out: Prisma and other drivers; PGliteWorker; PGlite version matrices beyond
 the floor and ceiling; any change to #27 or #44 themselves.
