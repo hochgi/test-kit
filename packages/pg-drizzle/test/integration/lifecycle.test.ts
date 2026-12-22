@@ -2,12 +2,12 @@
  * Delta P14 → "Requirement: Maintenance path is unprobed",
  * "Requirement: Lifecycle" and "Requirement: Notifications on the same
  * instance". Delta P15 → MODIFIED "Requirement: Lifecycle (pg-drizzle.md)":
- * the four close-with-pending-calls scenarios.
+ * the six close-with-pending-calls scenarios.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import type { PGlite } from '@electric-sql/pglite';
-import { createRig, milliseconds } from '@hochgi/test-kit';
+import { createRig, milliseconds, seconds } from '@hochgi/test-kit';
 import { createProbedDrizzleAdapter } from '@hochgi/test-kit-pg-drizzle';
 import { chainMessages, createItemsRig, items, rejectionOf, tick, track, type ItemsRig } from './fixtures.js';
 
@@ -26,6 +26,9 @@ const CLOSED_WHILE_PENDING = 'pg-drizzle: closed while this call was pending';
 
 /** Core's `errors.harnessClosed()`: a statement that reaches a disposed probe. */
 const HARNESS_CLOSED = 'Harness is closed.';
+
+/** Core's `errors.closeWithUnsettledWaiters(1)`: what a disposed probe rejects its one waiter with. */
+const ONE_UNSETTLED_WAITER = 'Harness closed with 1 unsettled waiter(s).';
 
 let ctx: ItemsRig | undefined;
 
@@ -125,6 +128,22 @@ describe('Requirement: Lifecycle', () => {
             `the transaction's error or its cause is the close error; got ${JSON.stringify(messages)}`,
         ).toContain(CLOSED_WHILE_PENDING);
         expect(db.pglite.pglite.closed).toBe(true);
+    });
+
+    it('Scenario: close rejects an unsettled waiter', async () => {
+        ctx = await createItemsRig();
+        const { db, rig } = ctx;
+        // The scenario names expect.atLeast(...), but that registers a call
+        // notifier, which core's dispose() drops without rejecting: it would
+        // only reject at its own 30 s bound. intercept() registers a waiter,
+        // which dispose() rejects. observe() handles the rejection before close.
+        const waiter = observe(db.probe.sql('select 42').expect.intercept({ within: seconds(30) }));
+
+        closing = rig.close();
+
+        await expect(settleWithin(closing, CLOSE_BOUND_MS, 'rig.close()')).resolves.toBeUndefined();
+        const outcome = await settleWithin(waiter.settled, SETTLE_BOUND_MS, 'the unsettled waiter');
+        expect(describeOutcome(outcome)).toBe(`rejected with ${JSON.stringify([ONE_UNSETTLED_WAITER])}`);
     });
 
     it('Scenario: bootstrap failure disposes and rethrows', async () => {
@@ -235,6 +254,27 @@ describe('Requirement: Lifecycle (other calls in flight at close)', () => {
             lock.release();
             await lock.released;
         }
+    });
+
+    it('Scenario: a statement PGlite is running inside a transaction at close settles with its result', async () => {
+        ctx = await createItemsRig();
+        const { db, rig } = ctx;
+        // PGlite's query lock cannot hold this statement: the transaction's
+        // BEGIN takes the same lock. So this relies on PGlite not having
+        // finished the select when close begins. If it has, the test passes
+        // without exercising close, so it can be vacuous on a correct
+        // implementation but never falsely red. observe() handles a rejection.
+        const transaction = observe(db.adapter.transaction(async (tx) => tx.execute(sql`select 1 as one`)));
+        await db.probe.sql('select 1 as one').expect.atLeast(1, { within });
+
+        closing = rig.close();
+
+        await expect(settleWithin(closing, CLOSE_BOUND_MS, 'rig.close()')).resolves.toBeUndefined();
+        const outcome = await settleWithin(transaction.settled, SETTLE_BOUND_MS, "the SUT's adapter.transaction(...)");
+        expect(
+            outcome,
+            `the transaction settles with the statement's result; it ${describeOutcome(outcome)}`,
+        ).toMatchObject({ status: 'resolved', value: { rows: [{ one: 1 }] } });
     });
 });
 
