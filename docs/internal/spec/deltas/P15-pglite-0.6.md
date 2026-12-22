@@ -31,7 +31,15 @@ Why it is breaking, for consumers:
 - **Extensions:** extension objects outside `@electric-sql/pglite/contrib/*`
   (`vector`, `pg_ivm`, `pgtap`, `pg_uuidv7`, `age`, `pg_hashids`) now come
   from separate npm packages.
-- **pg-sequelize results:** raw `BIGINT` values come back as strings.
+- **pg-sequelize results:** values come back as Sequelize on `pg` returns
+  them against a real server. 2.x turned every string of digits into a
+  number and passed PGlite's own parsed values through. In 3.0:
+  - `BIGINT` and `NUMERIC` (`DECIMAL`) values are strings;
+  - a `TEXT` value made only of digits keeps its leading zeros;
+  - `DATE` (`DATEONLY`) values are `'YYYY-MM-DD'` strings;
+  - `INTERVAL` values are interval objects;
+  - range values are Sequelize range arrays;
+  - `BYTEA` values are `Buffer`s.
 
 The pg-* packages keep `@hochgi/test-kit` as a peer at `^2.0.0`, and move
 their `@hochgi/test-kit-pglite-driver` dependency to `^3.0.0`.
@@ -145,9 +153,23 @@ Sequelize does with `pg` in production. With default parsers:
 - `BIGINT` (`int8`) returns a string;
 - `INTEGER` returns a number;
 - `TIMESTAMPTZ` returns a `Date`;
-- `TEXT[]` returns an array of strings.
+- `TEXT[]` returns an array of strings;
+- `NUMERIC` returns a string with the column's scale (`numeric(10,2)` holding
+  `12.5` returns `'12.50'`);
+- a `TEXT` value made only of digits returns unchanged (`'00123'`);
+- `DATE` returns a `'YYYY-MM-DD'` string;
+- `INTERVAL` returns an interval object (`'1 day'` has `days` equal to `1`);
+- `int4range` returns a Sequelize range array of `{ value, inclusive }`
+  bounds;
+- `BYTEA` returns a `Buffer`.
 
 A parser that the consumer registers on `pg.types` SHALL apply.
+
+Statements that overlap on the adapter's PGlite instance SHALL each settle
+with their own result. This covers statements from the probed Sequelize,
+from the maintenance Sequelize (`bootstrap`, `seed`) and from the adapter's
+own `reset()`. A call that a rule leaves pending SHALL NOT delay the
+maintenance path or `reset()`.
 
 What the probe records SHALL NOT change. Every statement the probed
 Sequelize sends through a client's `query` is a call, including:
@@ -157,9 +179,10 @@ Sequelize sends through a client's `query` is a call, including:
 - `SHOW SERVER_VERSION`.
 
 Statements from the maintenance Sequelize are still not calls. A raw query
-holding several statements and no replacements SHALL succeed. Before this
-change it rejected with `cannot insert multiple commands into a prepared
-statement`.
+holding several statements SHALL succeed without `bind` (with or without
+`replacements`, which Sequelize inlines). Before this change it rejected with
+`cannot insert multiple commands into a prepared statement`. With `bind`, it
+SHALL reject with that message, as on a real server.
 
 #### Scenario: pg-sequelize depends on pg, not on pglite-pg-adapter
 - **WHEN** `packages/pg-sequelize/package.json` is parsed
@@ -201,6 +224,34 @@ statement`.
 - **WHEN** the SUT runs `adapter.query('select 1; select 2')` through the probed `adapter`
 - **THEN** the promise resolves, not rejects
 
+#### Scenario: a raw multi-statement query with replacements succeeds
+- **WHEN** the SUT runs `adapter.query('select :a::int as a; select 2', { replacements: { a: 1 } })` through the probed `adapter`
+- **THEN** the promise resolves, not rejects
+
+#### Scenario: a raw multi-statement query with bind rejects
+- **WHEN** the SUT runs `adapter.query('select $1::int as a; select 2', { bind: [1] })` through the probed `adapter`
+- **THEN** the promise rejects with an error whose message contains `cannot insert multiple commands into a prepared statement`
+
+#### Scenario: other result types parse as pg parses them
+- **WHEN** a row holding `numeric(10,2)` `12.5`, `text` `'00123'`, `date` `'2024-01-02'`, `interval` `'1 day'`, `int4range` `'[1,5)'` and `bytea` `'\x0102'` is selected through the probed `adapter` with `QueryTypes.SELECT`
+- **THEN** the values are `'12.50'`, `'00123'`, `'2024-01-02'`, an object whose `days` is `1`, `[{ value: 1, inclusive: true }, { value: 5, inclusive: false }]`, and a `Buffer` equal to bytes `[1, 2]`
+
+#### Scenario: a probed query and a seed that overlap both settle
+- **WHEN** the SUT starts `select count(*)::int as n from ledger` through the probed `adapter` and, before it settles, the test calls `seed('ledger', [{ id: 1 }])`
+- **THEN** both settle within 5 s (the test fails, not hangs, past that), the select resolves to one row whose `n` is `0` or `1`, and `ledger` then holds id `1`
+
+#### Scenario: overlapping parameterised queries keep their own results
+- **WHEN** 20 rounds each run, at once, a probed `select $1::int as x` with `bind: [k]` and `seed('ledger', [{ id: k }])`, for `k` from 1 to 20
+- **THEN** every round settles within 5 s, every select resolves to `[{ x: k }]` for its own `k`, and `ledger` then holds ids 1 to 20
+
+#### Scenario: a probed query and reset() that overlap both settle
+- **WHEN** the SUT starts `select $1::int as x` with `bind: [1]` through the probed `adapter` and, before it settles, the test calls `reset()`
+- **THEN** both settle within 5 s, and the select resolves to `[{ x: 1 }]`
+
+#### Scenario: a pending call does not block seed
+- **WHEN** a rule leaves the SUT's probed `select 1::int as one` pending, and the test then calls `seed('ledger', [{ id: 1 }])`
+- **THEN** `seed` resolves while the call is still pending; once the test forwards the pending call, the select resolves to `[{ one: 1 }]`
+
 ### Requirement: The family READMEs state the PGlite and Postgres versions
 Each of `packages/pglite-driver/README.md`, `packages/pg-drizzle/README.md`,
 `packages/pg-kysely/README.md`, `packages/pg-knex/README.md` and
@@ -230,7 +281,10 @@ as `^0.6.3`.
 - not mention `pglite-pg-adapter`;
 - state that `BIGINT` values come back as strings, as `pg` returns them,
   with `pg.types.setTypeParser(20, …)` as the way to change that;
-- state that raw multi-statement queries without replacements work.
+- list the other result-type changes from 2.x: `NUMERIC`, digit-only
+  `TEXT`, `DATE`, `INTERVAL`, ranges and `BYTEA`;
+- state that raw multi-statement queries work without `bind`, and reject
+  with `bind`.
 
 #### Scenario: every family README states the versions
 - **WHEN** each of the five READMEs is read
@@ -255,6 +309,10 @@ as `^0.6.3`.
 #### Scenario: pg-sequelize's README describes the node-postgres path
 - **WHEN** `packages/pg-sequelize/README.md` is read
 - **THEN** it contains `@electric-sql/pglite/node-postgres`, `setTypeParser`, `BIGINT` and `multi-statement`, and does not contain `pglite-pg-adapter`
+
+#### Scenario: pg-sequelize's README lists the other result-type changes
+- **WHEN** `packages/pg-sequelize/README.md` is read
+- **THEN** it contains `NUMERIC`, `DATE`, `INTERVAL`, `BYTEA` and `00123`
 
 ### Requirement: APPENDIX names pg-sequelize's adapter correctly (docs-truth.md)
 `APPENDIX.md` SHALL describe the chosen Sequelize path as `pg` over
@@ -388,6 +446,7 @@ sequenceDiagram
     S->>C: query(sql, values?, callback)
     C->>R: recordCall({ sql, parameters })
     R-->>C: forward (default rule)
+    Note over C,P: a forwarded statement holds PGlite's exclusive lock until it settles #59; seed, reset and the other client wait
     C->>N: pg protocol messages (parse/bind/execute, or simple query)
     N->>P: execProtocolStream(message)
     P-->>N: backend messages
@@ -413,7 +472,11 @@ and the pg-* factory rejects before any bootstrap.
 | Family major rule | Five on major 3, nine on major 2 (REMOVED + ADDED in core-public-api.md) | Requested (P15) + source (`packages/core/test/unit/package-graph.test.ts` enforces major 2 today) |
 | Probe-visible calls in pg-sequelize | Unchanged: `START TRANSACTION;`, `COMMIT;`, `ROLLBACK;` and both connect-time statements are calls, as before | Source (baseline run on 0.3.16 with the old adapter on 2026-12-22 recorded the identical call list as the spike) |
 | `BIGINT` in pg-sequelize | Returns a string (was a number) | Source (Sequelize 6.37.8: postgres `BIGINT` has no own `parse`, so it falls back to `pg.types`; baseline returned `1`/`2`, spike `'1'`/`'2'`) |
-| Multi-statement raw queries in pg-sequelize | Now succeed (baseline: `cannot insert multiple commands into a prepared statement`) | Source (baseline vs spike) |
+| Multi-statement raw queries in pg-sequelize | Now succeed without `bind`, with or without `replacements` (baseline: `cannot insert multiple commands into a prepared statement`); with `bind` they reject with that message | Source (baseline vs spike; `replacements` and `bind` verified on the built adapter in phases 3 and 4) |
+| Other pg-sequelize result types | Listed in the requirement and the README, and pinned by one scenario: `NUMERIC`, digit-only `TEXT`, `DATE`, `INTERVAL`, ranges, `BYTEA`. 2.x coerced every digit-only string to a number (`pglite-pg-adapter` 0.0.4 `convertValue`) | Source (phase 4 review; 3.0 values re-measured on the built adapter) |
+| Overlapping statements in pg-sequelize | Each settles with its own result; a pending call does not hold up the maintenance path. pglite 0.6.4's node-postgres connection sends each protocol message as its own `execProtocolStream`, outside PGlite's query lock, so two clients (or a client and `pglite.query`) interleave in PGlite's one session. 2.x ran each statement as one `pglite.query`, which the lock serialises | Source (phase 4 review; reproduced: two `pg.Client`s hang on concurrent `select 1` / `select 2`, and a client query beside `pglite.query` fails with `portal "" does not exist`) |
+| Fold: pglite-driver.md Out-of-scope row "Validating `loadDataDir`" | Replace it: on 0.6 a non-datadir `Blob` rejects with the version hint instead of starting an empty database | Source (0.6.3 experiment) |
+| Fold: pg-drizzle.md Decisions row "`@electric-sql/pglite`" | Peer `^0.6.3`, equal to the driver's range, also a devDependency | Asked (user, 2026-12-22) |
 | `PGLITE_SAFE_OPTIONS`, `syncModels`'s `showIndex` stub | Kept unchanged; proving them dead is deferred | Requested scope (P15 lists them as open; nothing requests removal) |
 | Version-hint error | Only when `loadDataDir` is set; message names the installed pglite version and `same PGlite version`; `cause` is the original | Requested (P15 mitigation 2, user-approved) + source (0.6.3 experiment: an empty `Blob` and a 0.3.16 dump both reject with `PGlite failed to initialize properly`) |
 | Fixture for an unloadable data dir | `new Blob([])` | Source (0.6.3 experiment: it rejects cleanly; a random-bytes `Blob` also throws an uncaught zlib error that kills the process) |
@@ -444,6 +507,8 @@ pg-sequelize's adapter correctly".
 | A CI matrix across `pg` or pglite versions | Only the lockfile versions are exercised |
 | `pgliteTypes` and the rest of pg-kysely's surface | Unchanged |
 | Sequelize v7 | Unchanged: `dialectModule` is still the seam |
+| Reporting the node-postgres cross-connection interleave to pglite upstream | pg-sequelize serialises its own clients; another consumer of `createPgConfig` with two connections on one PGlite still hangs |
+| Statements of one Sequelize transaction interleaving with the other Sequelize's statements on PGlite's one session | Unchanged from 2.x: PGlite has one session, so a maintenance statement that runs between a probed transaction's statements runs inside that transaction |
 
 ## Acceptance mapping
 
@@ -470,12 +535,15 @@ pg-sequelize's adapter correctly".
    "each pg-* factory surfaces the hint without bootstrapping". It asserts
    on the factory's rejection and the bootstrap counter.
 4. `packages/pg-sequelize/test/integration/node-postgres.test.ts` (new): the
-   nine behaviour scenarios (the manifest scenario lives in item 1) of the pg-sequelize requirement. It asserts on
-   the probed `adapter`'s results and on `probe.calls`. Also, in
+   sixteen behaviour scenarios (the manifest scenario lives in item 1) of
+   the pg-sequelize requirement. It asserts on the probed `adapter`'s
+   results, on `seed` and `reset()` settling, and on `probe.calls`. The four
+   overlap scenarios race each settle against a 5 s bound, so a regression
+   fails rather than hangs. Also, in
    `packages/pg-sequelize/test/integration/probe.test.ts`, "filters by JSONB
    text extraction with integer cast" now expects `customer_id` to be `'2'`
    (`BIGINT`).
-5. `test/docs-truth/docs-truth.test.ts`: the six README scenarios and the
+5. `test/docs-truth/docs-truth.test.ts`: the seven README scenarios and the
    APPENDIX scenario.
 6. pg-drizzle's MODIFIED "Package and factory shape": its ranges are
    covered by items 1 and 3, and its existing factory-shape test stays.
