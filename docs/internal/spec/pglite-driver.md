@@ -659,7 +659,7 @@ and `docs-truth.md`. The full P15 table is in the archived delta.
 | Decision | Outcome | Rung |
 | --- | --- | --- |
 | Feature shape | Pass-through only; kit does not build, cache or own snapshots | Requested (issue) |
-| Driver option type | `PGliteOptions['loadDataDir']` in the driver; `Blob \| File` spelled out in adapters (they already peer on `@electric-sql/pglite`) | Requested (issue) |
+| Driver option type | `PGliteOptions['loadDataDir']` in the driver; `Blob \| File` spelled out in adapters (they already depend on `@electric-sql/pglite`; pg-drizzle as a peer) | Requested (issue) |
 | Absent option | No `loadDataDir` key reaches `new PGlite` when it is `undefined`; behaviour unchanged | Requested (issue) |
 | `bootstrap` still required and still runs after load | Yes, for drizzle / kysely / knex; pg-sequelize keeps `bootstrap` optional and runs `preBootstrap` / `models` sync / `bootstrap` as today | Requested (issue) + source (pg-sequelize factory) |
 | `reset()` on a loaded adapter | Drop user tables + re-bootstrap; never restores the snapshot | Requested (issue) + source (`truncateAllUserTables`, pg-sequelize `dropAllUserTables`) |
@@ -670,7 +670,7 @@ and `docs-truth.md`. The full P15 table is in the archived delta.
 | Journal/reset finding | Documented (issue option (a)); no `reset()` behaviour change | Requested (issue) |
 | One Blob, many instances | Supported; each instance gets its own copy | Source (experiment: insert in A not visible in B) |
 | pg-sequelize "exactly one call" | Relaxed to "only call on `widgets`"; Sequelize's connect-time `pg_type` / `SHOW SERVER_VERSION` calls are current behaviour, unrelated to the load | Source (phase 2 observation on an empty database) |
-| ci-gate `duration.ts` Stryker smoke budget | 180 s → 300 s (sibling `sql` runner test's budget). Core mutation runs every package test and 12 static mutants re-run the suite; main was already at 169 s on Node 22 and the 22 new PGlite tests tipped it over in CI | Source (CI run 46941671411 + local profile: 40 s → 56 s) + sibling precedent |
+| ci-gate `duration.ts` Stryker smoke budget | 180 s → 300 s (sibling `sql` runner test's budget). Core mutation runs every package test and 12 static mutants re-run the suite; main was already at 169 s on Node 22 and the 22 new PGlite tests tipped it over in CI. hochgi/test-kit#64 (P15) raised it to 600 s: pglite 0.6's slower boots and the P15 tests took the run from 167-173 s on main past 300 s on CI runners | Source (CI run 46941671411 + local profile: 40 s → 56 s) + sibling precedent |
 | Scenarios that would pass without the feature | Each test first asserts the snapshot was really loaded (marker row; recipe builder inserts `'from-snapshot'` after `migrate()`) | Mechanism (phase 2) |
 
 Doc/code discrepancy noted: the issue says "Without `loadDataDir`, behaviour
