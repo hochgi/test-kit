@@ -994,14 +994,18 @@ describe('Requirement: The family READMEs state the PGlite and Postgres versions
         expect(missing, 'transaction-change phrases the "Upgrading to 3.0" section lacks').toEqual([]);
     });
 
-    // Scenario added to the delta after phase 5. The README names `rig.close()`
+    // Scenario added to the delta after phase 5, and changed when pg-drizzle's
+    // close() came to reject pending calls. The README names `rig.close()`
     // elsewhere too, so only the limitation's own section counts.
-    it("Scenario: pg-drizzle's README says rig.close() waits for a held transaction", () => {
+    it("Scenario: pg-drizzle's README says rig.close() rejects pending calls", () => {
         const section = sectionUnderHeadingContaining(packageReadme('pg-drizzle'), 'one transaction at a time');
         expect(section, 'packages/pg-drizzle/README.md must have a "one transaction at a time" heading').not.toEqual(
             '',
         );
         expect(section, 'the "one transaction at a time" section names rig.close()').toContain('rig.close()');
+        expect(section, 'the "one transaction at a time" section names close()\'s rejection message').toContain(
+            'closed while this call was pending',
+        );
     });
 });
 
