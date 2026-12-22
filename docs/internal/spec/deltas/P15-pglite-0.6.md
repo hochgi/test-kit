@@ -478,7 +478,9 @@ at `^2.0.0`; `@hochgi/test-kit-sql` SHALL be a dependency at `^2.0.0` and
 1. stop the adapter's probe, as the adapters that dispose their probe at
    close do: a statement that reaches the probe afterwards SHALL reject
    with core's `Harness is closed.`, and a waiter still unsettled SHALL
-   reject with core's `Harness closed with <n> unsettled waiter(s).`;
+   reject with core's `Harness closed with <n> unsettled waiter(s).`
+   (`expect.intercept` and `expect.observe` register waiters; `expect.atLeast`
+   does not, and settles at its own timeout);
 2. reject every call held inside a transaction (recorded through a
    transaction's client, and neither settled nor forwarded yet) with an
    `Error` whose message is `pg-drizzle: closed while this call was
@@ -521,7 +523,7 @@ factory SHALL dispose the handle and reject with the bootstrap error.
 - **THEN** `rig.close()` resolves, and the transaction resolves with rows `[{ one: 1 }]`
 
 #### Scenario: close rejects an unsettled waiter
-- **WHEN** the test starts `db.probe.sql('select 42').expect.atLeast(1, { within: seconds(30) })` without awaiting it, and then calls `rig.close()`
+- **WHEN** the test starts `db.probe.sql('select 42').expect.intercept({ within: seconds(30) })` without awaiting it, and then calls `rig.close()`
 - **THEN** `rig.close()` resolves, and the waiter rejects with `Harness closed with 1 unsettled waiter(s).`
 
 #### Scenario: bootstrap failure disposes and rethrows
