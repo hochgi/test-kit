@@ -226,6 +226,23 @@ workspace-internal-only. The package is published (`publishConfig` set, no
 - **THEN** it names `kysely-pglite-dialect` and does not claim `kysely-pglite`
   is that dependency
 
+### Requirement: APPENDIX names pg-sequelize's adapter correctly
+`APPENDIX.md` SHALL describe the chosen Sequelize path as `pg` over
+`@electric-sql/pglite/node-postgres` through `dialectModule`, and SHALL NOT
+contain `pglite-pg-adapter`.
+
+Rung (P15, hochgi/test-kit#64): source. P15 moved pg-sequelize off
+`@middle-management/pglite-pg-adapter` onto `pg` over PGlite's first-party
+node-postgres connection (see "pg-sequelize runs Sequelize on pg over
+PGlite's node-postgres connection" in `pglite-driver.md`). APPENDIX also
+said Sequelize had "No native adapter. No community adapter.", which was
+stale: pglite has shipped first-party node-postgres support since 0.5.13.
+Delta preserved at `docs/internal/archive/2026-12-22-P15-pglite-0.6/delta.md`.
+
+#### Scenario: APPENDIX names the node-postgres path
+- **WHEN** `APPENDIX.md` is read
+- **THEN** it contains `@electric-sql/pglite/node-postgres` and does not contain `pglite-pg-adapter`
+
 ### Requirement: Package inventories list every published workspace package
 Root `README.md`, `docs/architecture.md` (package graph and domain-layer
 sentence), and `docs/api-surface.md` (Package Names) SHALL each name all
@@ -509,3 +526,4 @@ sequenceDiagram
 18. `packages/pglite-driver/README.md` exists and the sql README relative link resolves.
 19. Harness markdown does not claim the 41 defects are still outstanding.
 20. Docs-truth tests are in `vitest.config.ts` (root `format:check` already covers `test/**/*.ts`).
+21. `APPENDIX.md` names `@electric-sql/pglite/node-postgres` for pg-sequelize and does not contain `pglite-pg-adapter` (P15).
