@@ -410,36 +410,6 @@ function writeMdTree(root: string, dir: string, files: FileMap): void {
     }
 }
 
-function listRelativeFiles(dir: string): string[] {
-    if (!existsSync(dir)) {
-        return [];
-    }
-    const out: string[] = [];
-    const walk = (current: string, rel: string): void => {
-        for (const entry of readdirSync(current, { withFileTypes: true })) {
-            if (entry.name === '.DS_Store') {
-                continue;
-            }
-            const nextRel = rel === '' ? entry.name : `${rel}/${entry.name}`;
-            const nextAbs = path.join(current, entry.name);
-            if (entry.isDirectory()) {
-                walk(nextAbs, nextRel);
-                continue;
-            }
-            if (entry.isFile() || entry.isSymbolicLink()) {
-                out.push(nextRel);
-            }
-        }
-    };
-    walk(dir, '');
-    out.sort();
-    return out;
-}
-
-function fileBytes(dir: string, relative: string): Buffer {
-    return readFileSync(path.join(dir, relative));
-}
-
 function mdSnapshots(dir: string): Record<string, string> {
     const snapshots: Record<string, string> = {};
     if (!existsSync(dir)) {

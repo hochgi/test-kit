@@ -243,16 +243,6 @@ function frontmatterToolNames(frontmatter: string): string[] {
     return names;
 }
 
-function parseYamlBoolean(value: string | undefined): boolean | undefined {
-    if (value === 'true') {
-        return true;
-    }
-    if (value === 'false') {
-        return false;
-    }
-    return undefined;
-}
-
 function readRootScripts(): Record<string, string> {
     const parsed: unknown = JSON.parse(readUtf8(path.join(repoRoot, 'package.json')));
     if (!isRecord(parsed) || !isRecord(parsed['scripts'])) {
