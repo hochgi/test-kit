@@ -41,16 +41,16 @@ hooks, so run it before you push.
 
 ## Agent harness (optional)
 
-The repository carries a spec-driven agent pipeline for Claude Code, Cursor
-and OpenCode (`AGENTS.md`, `.claude/`, `.cursor/`, `.opencode/`, `.harness/`).
+The repository carries a spec-driven agent pipeline for Claude Code and
+OpenCode (`AGENTS.md`, `.claude/`, `.opencode/`, `.harness/`).
 You don't need it to contribute. If you use it, `AGENTS.md` is the entry point;
 edit the canonical trees listed in `CLAUDE.md` and run
 `npm run sync-agent-skills` rather than editing the generated mirrors.
 
-Per-phase models live in `.harness/models.json`. OpenCode runs every phase on
-xAI Grok (`xai/grok-4.7`, variant `xhigh`): sign in with `/connect` → xAI in
-OpenCode, and check what your login exposes with `opencode models xai`. Never
-commit an `XAI_API_KEY`.
+Per-phase models live in `.harness/models.json`. Thinking phases on OpenCode
+run on xAI Grok (`xai/grok-4.7`); the verifier runs on the free router. Sign in
+with `/connect` → xAI in OpenCode, and check what your login exposes with
+`opencode models xai`. Never commit an `XAI_API_KEY`.
 
 ## Releases
 

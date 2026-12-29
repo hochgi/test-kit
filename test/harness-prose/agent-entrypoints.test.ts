@@ -25,7 +25,7 @@ const glossaryTerms = [
     'Packet',
 ] as const;
 
-const layoutPaths = ['packages/', 'examples/', 'docs/', '.cursor/', '.claude/', '.opencode/', '.harness/'] as const;
+const layoutPaths = ['packages/', 'examples/', 'docs/', '.claude/', '.opencode/', '.harness/'] as const;
 
 const checkCommands = ['npm run check', 'npm run build', 'npm test'] as const;
 
@@ -33,17 +33,11 @@ const testingGotchas = ['pretest', 'dist', 'npm run check', 'husky', 'lefthook',
 
 const specToShipPhases = ['spec-to-ship', 'spec-author', 'test-author', 'coder', 'reviewer', 'verifier'] as const;
 
-const distinctiveModelIds = ['cursor-grok-4.7-xhigh', 'claude-opus-4-8', 'xai/'] as const;
+const distinctiveModelIds = ['cursor-grok-4.7-xhigh', 'claude-opus-4-8', 'openrouter/openrouter/free', 'xai/'] as const;
 
 const staleDraftMarkers = ['prettify', 'mock-aws-s3-v3', 'no Docker needed'] as const;
 
-const claudeInventoryPaths = [
-    '.claude/agents',
-    '.claude/commands',
-    '.claude/skills',
-    '.cursor/skills',
-    '.harness/models.json',
-] as const;
+const claudeInventoryPaths = ['.claude/agents', '.claude/commands', '.claude/skills', '.harness/models.json'] as const;
 
 const claudeDomainPins = [
     'createRig',
@@ -273,9 +267,10 @@ describe('CONTEXT.md disambiguates Rule, Harness, and blinkers', () => {
         const blinkerAvoid = avoidListFromSection(sectionForTerm(content, 'Blinker'));
         expect(/blinker/i.test(ruleAvoid), "Rule's _Avoid_: list must name blinkers").toBe(true);
         expect(ruleAvoid.includes('Design Rules'), "Rule's _Avoid_: list must name Design Rules").toBe(true);
-        expect(blinkerAvoid.includes('.cursor/rules/'), "Blinker's _Avoid_: list must mention .cursor/rules/").toBe(
-            true,
-        );
+        expect(
+            blinkerAvoid.includes('.harness/blinkers/'),
+            "Blinker's _Avoid_: list must mention .harness/blinkers/",
+        ).toBe(true);
         expect(/rules/i.test(blinkerAvoid), "Blinker's _Avoid_: list must forbid calling those files rules").toBe(true);
     });
 
@@ -384,7 +379,9 @@ describe('AGENTS.md is the tool-agnostic agent entrypoint', () => {
         const content = readExisting('AGENTS.md');
         expect(content.includes('CONTEXT.md'), 'AGENTS.md must contain CONTEXT.md').toBe(true);
         expect(/blinker/i.test(content), 'AGENTS.md must contain blinker').toBe(true);
-        expect(content.includes('.cursor/rules/'), 'AGENTS.md must call .cursor/rules/ files blinkers').toBe(true);
+        expect(content.includes('.harness/blinkers/'), 'AGENTS.md must call .harness/blinkers/ files blinkers').toBe(
+            true,
+        );
     });
 
     it('AGENTS.md is not the stale remote-branch draft', () => {

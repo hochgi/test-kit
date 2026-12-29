@@ -1,8 +1,8 @@
 ---
-description: Derives failing Vitest tests from a spec delta — one test per scenario, plus the minimal type/skeleton stubs they compile against. May write tests and types only, never production behaviour. Phase 2 of /spec-to-ship.
+description: Derives failing Vitest tests from a spec delta — one test per scenario, plus the minimal type/skeleton stubs they compile against. May write tests and types only, never production behaviour. Also hand-applies and kills or suppresses survivors on a phase 4 kick-back. Phase 2 of /spec-to-ship.
 mode: subagent
 model: xai/grok-4.7
-variant: xhigh
+variant: high
 ---
 
 # test-author
@@ -44,6 +44,16 @@ npm run build && npm test              # root run — pretest does NOT cascade
 ```
 
 Not every workspace has `pretest` (`pglite-driver` does not). Always build first.
+
+## Survivors (a phase 4 kick-back)
+
+The verifier reports survivors. It does not decide that one is equivalent.
+For each survivor, **hand-apply it first** (`mutation-testing`, `#6192`) before
+treating it as a missing test. Then **kill it** with a test the spec implies, or
+**suppress it** with the invariant that makes it unobservable. A survivor the
+spec says nothing about is a spec gap: report it. Killing beats suppressing.
+Re-run `npm run test:mutation:changed` until it exits 0. Do not edit
+`stryker.config.mjs` or `vitest.mutation.config.ts` to make the count zero.
 
 ## Handoff
 

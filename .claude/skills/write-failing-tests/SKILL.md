@@ -74,7 +74,7 @@ Do **not** implement production logic. That is `code-to-green`.
 ## Rules
 
 - **One test per scenario.** Do not collapse two `#### Scenario:` blocks into one
-  `it`. The names should track the spec text closely enough that phase 4 can
+  `it`. The names should track the spec text closely enough that phase 5 can
   match them by eye.
 - **One assertion path per requirement.** Every `### Requirement:` (`SHALL`) gets
   a test. Property-style where the requirement quantifies over inputs.

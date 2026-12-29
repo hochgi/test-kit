@@ -21,31 +21,29 @@ const repoRoot = path.join(fileURLToPath(new URL('.', import.meta.url)), '..', '
 
 const requiredDirectories = [
     '.harness',
+    '.harness/blinkers',
     '.claude/agents',
     '.claude/commands',
     '.claude/skills',
-    '.cursor/agents',
-    '.cursor/commands',
-    '.cursor/rules',
-    '.cursor/skills',
     '.opencode/agents',
     '.opencode/commands',
 ] as const;
 
-const droppedSurfaces = ['.github/skills', '.agents/skills'] as const;
+const droppedSurfaces = ['.github/skills', '.agents/skills', '.cursor'] as const;
 
 const agentOrder = ['spec-author', 'test-author', 'coder', 'reviewer', 'verifier'] as const;
 
 const donorColumns = {
-    'spec-author': { claude: 'opus', cursor: 'cursor-grok-4.7-xhigh', opencode: 'xai/grok-4.7' },
-    'test-author': {
-        claude: 'claude-opus-4-8',
-        cursor: 'cursor-grok-4.7-xhigh',
-        opencode: 'xai/grok-4.7',
+    'spec-author': { claude: 'opus', claude_effort: 'high', opencode: 'xai/grok-4.7', opencode_variant: 'high' },
+    'test-author': { claude: 'sonnet', claude_effort: 'high', opencode: 'xai/grok-4.7', opencode_variant: 'high' },
+    coder: { claude: 'sonnet', claude_effort: 'high', opencode: 'xai/grok-4.7', opencode_variant: 'high' },
+    verifier: {
+        claude: 'haiku',
+        claude_effort: 'low',
+        opencode: 'openrouter/openrouter/free',
+        opencode_variant: null,
     },
-    coder: { claude: 'opus', cursor: 'cursor-grok-4.7-xhigh', opencode: 'xai/grok-4.7' },
-    reviewer: { claude: 'opus', cursor: 'cursor-grok-4.7-xhigh', opencode: 'xai/grok-4.7' },
-    verifier: { claude: 'opus', cursor: 'cursor-grok-4.7-xhigh', opencode: 'xai/grok-4.7' },
+    reviewer: { claude: 'opus', claude_effort: 'xhigh', opencode: 'xai/grok-4.7', opencode_variant: 'xhigh' },
 } as const;
 
 const donorReadonly = {
@@ -60,8 +58,8 @@ const donorPhase = {
     'spec-author': 1,
     'test-author': 2,
     coder: 3,
-    reviewer: 4,
-    verifier: 5,
+    verifier: 4,
+    reviewer: 5,
 } as const;
 
 const conventionalPrograms = {
@@ -71,12 +69,13 @@ const conventionalPrograms = {
 
 const skillFixtureRelative = 'write-spec/SKILL.md';
 const skillFixtureBody = 'canonical skill body\n';
-const cursorAgentBody = '---\nname: spec-author\nmodel: cursor-grok-4.7-xhigh\n---\n\nCursor bootstrap agent.\n';
-const cursorCommandBody = '---\ndescription: spec to ship\n---\n\nCursor bootstrap command.\n';
+const opencodeAgentBody =
+    '---\ndescription: Spec author\nmode: subagent\nmodel: xai/grok-4.7\nvariant: high\n---\n\nOpenCode bootstrap agent.\n';
+const opencodeCommandBody = '---\ndescription: spec to ship\nagent: spec-to-ship\n---\n\nOpenCode bootstrap command.\n';
 const claudeAgentBody =
-    '---\nname: spec-author\ndescription: Spec author\nmodel: opus\n---\n\nCanonical Claude agent.\n';
+    '---\nname: spec-author\ndescription: Spec author\nmodel: opus\neffort: high\n---\n\nCanonical Claude agent.\n';
 const disagreeingClaudeAgentBody =
-    '---\nname: spec-author\ndescription: Spec author\nmodel: sonnet\n---\n\nCanonical Claude agent with a disagreeing model.\n';
+    '---\nname: spec-author\ndescription: Spec author\nmodel: sonnet\neffort: high\n---\n\nCanonical Claude agent with a disagreeing model.\n';
 const claudeCommandWithModelSelectionBody = `---
 description: spec to ship
 ---
@@ -98,16 +97,16 @@ afterEach(() => {
 
 type AgentColumns = {
     claude: string;
-    cursor: string;
+    claude_effort: string;
     opencode: string;
+    opencode_variant: string | null;
     readonly: boolean;
     phase: number;
 };
 
 type ModelsManifest = {
     agents: Record<(typeof agentOrder)[number], AgentColumns>;
-    orchestrator: { opencode: string };
-    opencode_variant: string;
+    orchestrator: { opencode: string; opencode_variant: string };
     rationale: Record<string, string>;
 };
 
@@ -123,11 +122,10 @@ type FixtureOptions = {
     models?: ModelsManifest | Record<string, unknown> | 'omit';
     modelsExample?: ModelsManifest | Record<string, unknown> | 'omit';
     opencode?: Record<string, unknown> | 'omit';
-    cursorSkills?: FileMap;
     claudeSkills?: FileMap | 'empty';
-    cursorAgents?: FileMap;
+    opencodeAgents?: FileMap;
     claudeAgents?: FileMap;
-    cursorCommands?: FileMap;
+    opencodeCommands?: FileMap;
     claudeCommands?: FileMap;
     skillSymlink?: string;
     fixture?: boolean;
@@ -165,25 +163,52 @@ function readRootScripts(): Record<string, string> {
 }
 
 function validManifest(): ModelsManifest {
-    const cursor = 'cursor-grok-4.7-xhigh';
     return {
         agents: {
-            'spec-author': { claude: 'opus', cursor, opencode: 'gateway/spec', readonly: false, phase: 1 },
+            'spec-author': {
+                claude: 'opus',
+                claude_effort: 'high',
+                opencode: 'gateway/spec',
+                opencode_variant: 'high',
+                readonly: false,
+                phase: 1,
+            },
             'test-author': {
-                claude: 'claude-opus-4-8',
-                cursor,
+                claude: 'sonnet',
+                claude_effort: 'high',
                 opencode: 'gateway/test',
+                opencode_variant: 'high',
                 readonly: false,
                 phase: 2,
             },
-            coder: { claude: 'opus', cursor, opencode: 'gateway/coding', readonly: false, phase: 3 },
-            reviewer: { claude: 'opus', cursor, opencode: 'gateway/review', readonly: true, phase: 4 },
-            verifier: { claude: 'opus', cursor, opencode: 'gateway/verify', readonly: true, phase: 5 },
+            coder: {
+                claude: 'opus',
+                claude_effort: 'high',
+                opencode: 'gateway/coding',
+                opencode_variant: 'high',
+                readonly: false,
+                phase: 3,
+            },
+            verifier: {
+                claude: 'opus',
+                claude_effort: 'low',
+                opencode: 'gateway/verify',
+                opencode_variant: null,
+                readonly: true,
+                phase: 4,
+            },
+            reviewer: {
+                claude: 'opus',
+                claude_effort: 'xhigh',
+                opencode: 'gateway/review',
+                opencode_variant: 'xhigh',
+                readonly: true,
+                phase: 5,
+            },
         },
-        orchestrator: { opencode: 'gateway/spec' },
-        opencode_variant: 'xhigh',
+        orchestrator: { opencode: 'gateway/spec', opencode_variant: 'xhigh' },
         rationale: {
-            'test-author.claude': 'Opus 4.8 keeps test scope tight; newer tiers invent adjacent scenarios.',
+            'test-author.claude': 'Sonnet keeps test scope to the spec; Opus invents adjacent scenarios.',
         },
     };
 }
@@ -192,11 +217,11 @@ function validOpencodeJson(): Record<string, unknown> {
     return {
         model: 'gateway/coding',
         agent: {
-            build: { model: 'gateway/coding', variant: 'xhigh' },
+            build: { model: 'gateway/coding', variant: 'high' },
             'spec-to-ship': { model: 'gateway/spec', variant: 'xhigh' },
         },
         skills: {
-            paths: ['./.cursor/skills'],
+            paths: ['./.claude/skills'],
         },
     };
 }
@@ -205,7 +230,7 @@ function populatedClaudeAgentFiles(): FileMap {
     const files: FileMap = {};
     for (const name of agentOrder) {
         files[`${name}.md`] =
-            `---\nname: ${name}\ndescription: ${name}\nmodel: ${donorColumns[name].claude}\n---\n\nCanonical Claude agent.\n`;
+            `---\nname: ${name}\ndescription: ${name}\nmodel: ${donorColumns[name].claude}\neffort: ${donorColumns[name].claude_effort}\n---\n\nCanonical Claude agent.\n`;
     }
     return files;
 }
@@ -217,9 +242,11 @@ function opencodeJsonFromManifest(manifest: ModelsManifest): Record<string, unkn
     if (isRecord(agent)) {
         if (isRecord(agent['build'])) {
             agent['build']['model'] = manifest.agents.coder.opencode;
+            agent['build']['variant'] = manifest.agents.coder.opencode_variant;
         }
         if (isRecord(agent['spec-to-ship'])) {
             agent['spec-to-ship']['model'] = manifest.orchestrator.opencode;
+            agent['spec-to-ship']['variant'] = manifest.orchestrator.opencode_variant;
         }
     }
     return conf;
@@ -383,36 +410,6 @@ function writeMdTree(root: string, dir: string, files: FileMap): void {
     }
 }
 
-function listRelativeFiles(dir: string): string[] {
-    if (!existsSync(dir)) {
-        return [];
-    }
-    const out: string[] = [];
-    const walk = (current: string, rel: string): void => {
-        for (const entry of readdirSync(current, { withFileTypes: true })) {
-            if (entry.name === '.DS_Store') {
-                continue;
-            }
-            const nextRel = rel === '' ? entry.name : `${rel}/${entry.name}`;
-            const nextAbs = path.join(current, entry.name);
-            if (entry.isDirectory()) {
-                walk(nextAbs, nextRel);
-                continue;
-            }
-            if (entry.isFile() || entry.isSymbolicLink()) {
-                out.push(nextRel);
-            }
-        }
-    };
-    walk(dir, '');
-    out.sort();
-    return out;
-}
-
-function fileBytes(dir: string, relative: string): Buffer {
-    return readFileSync(path.join(dir, relative));
-}
-
 function mdSnapshots(dir: string): Record<string, string> {
     const snapshots: Record<string, string> = {};
     if (!existsSync(dir)) {
@@ -460,16 +457,15 @@ function createTempHarnessRepo(options: FixtureOptions = {}): string {
                 : manifest
             : options.modelsExample;
     const opencode = options.opencode === undefined ? validOpencodeJson() : options.opencode;
-    const cursorSkills = options.cursorSkills ?? { [skillFixtureRelative]: skillFixtureBody };
     const claudeSkills =
         options.claudeSkills === undefined
-            ? cursorSkills
+            ? { [skillFixtureRelative]: skillFixtureBody }
             : options.claudeSkills === 'empty'
               ? {}
               : options.claudeSkills;
-    const cursorAgents = options.cursorAgents ?? { 'spec-author.md': cursorAgentBody };
+    const opencodeAgents = options.opencodeAgents ?? { 'spec-author.md': opencodeAgentBody };
     const claudeAgents = options.claudeAgents ?? {};
-    const cursorCommands = options.cursorCommands ?? { 'spec-to-ship.md': cursorCommandBody };
+    const opencodeCommands = options.opencodeCommands ?? { 'spec-to-ship.md': opencodeCommandBody };
     const claudeCommands = options.claudeCommands ?? {};
 
     for (const dir of requiredDirectories) {
@@ -486,15 +482,14 @@ function createTempHarnessRepo(options: FixtureOptions = {}): string {
         writeRelativeFile(root, '.opencode/opencode.json', jsonFile(opencode));
     }
 
-    writeMdTree(root, '.cursor/skills', cursorSkills);
     writeMdTree(root, '.claude/skills', claudeSkills);
-    writeMdTree(root, '.cursor/agents', cursorAgents);
+    writeMdTree(root, '.opencode/agents', opencodeAgents);
     writeMdTree(root, '.claude/agents', claudeAgents);
-    writeMdTree(root, '.cursor/commands', cursorCommands);
+    writeMdTree(root, '.opencode/commands', opencodeCommands);
     writeMdTree(root, '.claude/commands', claudeCommands);
 
     if (options.skillSymlink !== undefined) {
-        const linkPath = path.join(root, '.cursor/skills', options.skillSymlink);
+        const linkPath = path.join(root, '.claude/skills', options.skillSymlink);
         mkdirSync(path.dirname(linkPath), { recursive: true });
         symlinkSync(skillFixtureRelative, linkPath);
     }
@@ -559,13 +554,16 @@ describe('Model manifest is the single source of per-phase targeting', () => {
         const orchestrator = asRecord(root['orchestrator'], 'orchestrator');
 
         expect(orchestrator['opencode'], 'orchestrator.opencode must be xai/grok-4.7').toBe('xai/grok-4.7');
-        expect(root['opencode_variant'], 'opencode_variant must be xhigh').toBe('xhigh');
+        expect(orchestrator['opencode_variant'], 'orchestrator.opencode_variant must be xhigh').toBe('xhigh');
 
         for (const name of agentOrder) {
             const entry = asRecord(agents[name], `agents['${name}']`);
             expect(entry['claude'], `agents['${name}'].claude`).toBe(donorColumns[name].claude);
-            expect(entry['cursor'], `agents['${name}'].cursor`).toBe(donorColumns[name].cursor);
+            expect(entry['claude_effort'], `agents['${name}'].claude_effort`).toBe(donorColumns[name].claude_effort);
             expect(entry['opencode'], `agents['${name}'].opencode`).toBe(donorColumns[name].opencode);
+            expect(entry['opencode_variant'], `agents['${name}'].opencode_variant`).toBe(
+                donorColumns[name].opencode_variant,
+            );
             expect(
                 typeof entry['opencode'] === 'string' && /^[a-z0-9][a-z0-9._-]*\/[^\s#]+$/.test(entry['opencode']),
                 `agents['${name}'].opencode must be a <provider>/<model> id`,
@@ -585,18 +583,19 @@ describe('Model manifest is the single source of per-phase targeting', () => {
         const testAuthor = asRecord(agents['test-author'], "agents['test-author']");
         const rationale = asRecord(root['rationale'], 'rationale');
 
-        expect(testAuthor['claude'], "agents['test-author'].claude must be claude-opus-4-8").toBe('claude-opus-4-8');
-        expect(Object.keys(rationale), 'rationale must have no keys other than test-author.claude').toEqual([
+        expect(testAuthor['claude'], "agents['test-author'].claude must be sonnet").toBe('sonnet');
+        expect(Object.keys(rationale).sort(), 'rationale must explain each Claude-tier deviation').toEqual([
+            'coder.claude',
             'test-author.claude',
+            'verifier.claude',
         ]);
         const text = rationaleText(rationale['test-author.claude']);
         expect(
             text.length,
             'rationale["test-author.claude"] must be a non-empty string or array of strings',
         ).toBeGreaterThan(0);
-        expect(text, 'rationale must mention opus').toMatch(/opus/i);
-        expect(text, 'rationale must mention 4.8').toMatch(/4\.8/);
-        expect(text, 'rationale must mention scope').toMatch(/scope/i);
+        expect(text, 'rationale must mention sonnet').toMatch(/sonnet/i);
+        expect(text, 'rationale must mention the reviewer').toMatch(/reviewer/i);
     });
 });
 
@@ -660,55 +659,28 @@ describe('Sync and check are npm scripts, not git hooks', () => {
     });
 });
 
-describe('Skills fan out byte-identical from Cursor', () => {
-    it('claude skills match cursor skills after check passes', () => {
-        assertProgramExists('sync');
-        assertProgramExists('check');
-        const root = createTempHarnessRepo({ claudeSkills: 'empty' });
-        const sync = runNpm(root, 'sync-agent-skills');
-        expect(sync.code, `sync-agent-skills must succeed: ${sync.stderr}`).toBe(0);
-        const check = runNpm(root, 'check-agent-skills');
-        expect(check.code, `check-agent-skills must exit 0: ${check.stderr}`).toBe(0);
-
-        const cursorSkills = path.join(root, '.cursor/skills');
-        const claudeSkills = path.join(root, '.claude/skills');
-        const cursorFiles = listRelativeFiles(cursorSkills);
-        const claudeFiles = listRelativeFiles(claudeSkills);
-        expect(claudeFiles, '.claude/skills must contain the same relative paths as .cursor/skills').toEqual(
-            cursorFiles,
-        );
-        for (const relative of cursorFiles) {
-            expect(fileBytes(claudeSkills, relative), `${relative} bytes must match`).toEqual(
-                fileBytes(cursorSkills, relative),
-            );
-        }
-    });
-
-    it('OpenCode skills path is the Cursor canonical dir', () => {
+describe('Skills live in the Claude canonical tree', () => {
+    it('OpenCode skills path is the Claude canonical dir', () => {
         const parsed = asRecord(
             parseJsonFile(path.join(repoRoot, '.opencode/opencode.json'), '.opencode/opencode.json'),
             '.opencode/opencode.json',
         );
         const skills = asRecord(parsed['skills'], 'skills');
-        expect(skills['paths'], 'skills.paths must be exactly ["./.cursor/skills"]').toEqual(['./.cursor/skills']);
+        expect(skills['paths'], 'skills.paths must be exactly ["./.claude/skills"]').toEqual(['./.claude/skills']);
     });
 });
 
 // eslint-disable-next-line max-lines-per-function -- existing test suite over the published budget; extract on next touch
 describe('Agents and commands generate from Claude when canonical files exist', () => {
-    it('populated claude agents produce matching cursor and opencode mirrors', () => {
+    it('populated claude agents produce a matching opencode mirror', () => {
         assertProgramExists('sync');
         assertProgramExists('check');
         const root = createTempHarnessRepo({
             claudeAgents: { 'spec-author.md': claudeAgentBody },
-            cursorAgents: {},
+            opencodeAgents: {},
         });
         const sync = runNpm(root, 'sync-agent-skills');
         expect(sync.code, `sync-agent-skills must succeed: ${sync.stderr}`).toBe(0);
-        expect(
-            existsSync(path.join(root, '.cursor/agents/spec-author.md')),
-            'sync-agent-skills must write .cursor/agents/spec-author.md',
-        ).toBe(true);
         expect(
             existsSync(path.join(root, '.opencode/agents/spec-author.md')),
             'sync-agent-skills must write .opencode/agents/spec-author.md',
@@ -717,22 +689,22 @@ describe('Agents and commands generate from Claude when canonical files exist', 
         expect(check.code, `check-agent-skills must exit 0 after generating mirrors: ${check.stderr}`).toBe(0);
     });
 
-    it('perturbed Cursor agent mirror fails the check', () => {
+    it('perturbed OpenCode agent mirror fails the check', () => {
         assertProgramExists('sync');
         assertProgramExists('check');
         const root = createTempHarnessRepo({
             claudeAgents: { 'spec-author.md': claudeAgentBody },
-            cursorAgents: {},
+            opencodeAgents: {},
         });
         const sync = runNpm(root, 'sync-agent-skills');
         expect(sync.code, `sync-agent-skills must succeed: ${sync.stderr}`).toBe(0);
-        const generated = path.join(root, '.cursor/agents/spec-author.md');
-        expect(existsSync(generated), 'sync-agent-skills must write .cursor/agents/spec-author.md').toBe(true);
+        const generated = path.join(root, '.opencode/agents/spec-author.md');
+        expect(existsSync(generated), 'sync-agent-skills must write .opencode/agents/spec-author.md').toBe(true);
         writeFileSync(generated, `${readUtf8(generated)}\n# perturbed\n`);
         const check = runNpm(root, 'check-agent-skills');
         expect(
             check.code,
-            'check-agent-skills must exit non-zero when a generated Cursor agent mirror is edited',
+            'check-agent-skills must exit non-zero when a generated OpenCode agent mirror is edited',
         ).not.toBe(0);
     });
 
@@ -755,9 +727,9 @@ describe('Agents and commands generate from Claude when canonical files exist', 
         const root = createTempHarnessRepo({
             models: manifest,
             claudeAgents: populatedClaudeAgentFiles(),
-            cursorAgents: {},
+            opencodeAgents: {},
             claudeCommands: { 'spec-to-ship.md': claudeCommandWithModelSelectionBody },
-            cursorCommands: {},
+            opencodeCommands: {},
         });
         const sync = runNpm(root, 'sync-agent-skills');
         expect(sync.code, `sync-agent-skills must succeed: ${sync.stderr}`).toBe(0);
@@ -786,36 +758,36 @@ describe('Agents and commands generate from Claude when canonical files exist', 
 });
 
 // eslint-disable-next-line max-lines-per-function -- existing test suite over the published budget; extract on next touch
-describe('Empty Claude canonical dirs do not destroy Cursor bootstrap', () => {
-    it('empty claude agents leave cursor agents in place', () => {
+describe('Empty Claude canonical dirs do not destroy OpenCode mirrors', () => {
+    it('empty claude agents leave opencode agents in place', () => {
         assertProgramExists('sync');
         const root = createTempHarnessRepo({
             claudeAgents: {},
-            cursorAgents: { 'spec-author.md': cursorAgentBody, 'coder.md': cursorAgentBody },
+            opencodeAgents: { 'spec-author.md': opencodeAgentBody, 'coder.md': opencodeAgentBody },
         });
-        const before = mdSnapshots(path.join(root, '.cursor/agents'));
-        expect(Object.keys(before).length, 'fixture must start with Cursor agent markdown').toBeGreaterThan(0);
+        const before = mdSnapshots(path.join(root, '.opencode/agents'));
+        expect(Object.keys(before).length, 'fixture must start with OpenCode agent markdown').toBeGreaterThan(0);
         const sync = runNpm(root, 'sync-agent-skills');
         expect(sync.code, `sync-agent-skills must succeed: ${sync.stderr}`).toBe(0);
         expect(
-            mdSnapshots(path.join(root, '.cursor/agents')),
-            'existing .cursor/agents markdown must be unchanged',
+            mdSnapshots(path.join(root, '.opencode/agents')),
+            'existing .opencode/agents markdown must be unchanged',
         ).toEqual(before);
     });
 
-    it('empty claude commands leave cursor commands in place', () => {
+    it('empty claude commands leave opencode commands in place', () => {
         assertProgramExists('sync');
         const root = createTempHarnessRepo({
             claudeCommands: {},
-            cursorCommands: { 'spec-to-ship.md': cursorCommandBody },
+            opencodeCommands: { 'spec-to-ship.md': opencodeCommandBody },
         });
-        const before = mdSnapshots(path.join(root, '.cursor/commands'));
-        expect(Object.keys(before).length, 'fixture must start with Cursor command markdown').toBeGreaterThan(0);
+        const before = mdSnapshots(path.join(root, '.opencode/commands'));
+        expect(Object.keys(before).length, 'fixture must start with OpenCode command markdown').toBeGreaterThan(0);
         const sync = runNpm(root, 'sync-agent-skills');
         expect(sync.code, `sync-agent-skills must succeed: ${sync.stderr}`).toBe(0);
         expect(
-            mdSnapshots(path.join(root, '.cursor/commands')),
-            'existing .cursor/commands markdown must be unchanged',
+            mdSnapshots(path.join(root, '.opencode/commands')),
+            'existing .opencode/commands markdown must be unchanged',
         ).toEqual(before);
     });
 
@@ -848,7 +820,7 @@ describe('Empty Claude canonical dirs do not destroy Cursor bootstrap', () => {
             fixture: false,
             claudeAgents: {},
             claudeCommands: { 'spec-to-ship.md': claudeCommandWithModelSelectionBody },
-            cursorCommands: {},
+            opencodeCommands: {},
         });
         const sync = runNpm(root, 'sync-agent-skills');
         expect(sync.code, `sync-agent-skills must succeed: ${sync.stderr}`).toBe(0);
@@ -873,7 +845,7 @@ describe('Empty Claude canonical dirs do not destroy Cursor bootstrap', () => {
         const root = createTempHarnessRepo({
             fixture: false,
             claudeAgents: { 'spec-author.md': claudeAgentBody },
-            cursorAgents: {},
+            opencodeAgents: {},
             claudeCommands: {},
         });
         const sync = runNpm(root, 'sync-agent-skills');
@@ -973,12 +945,18 @@ describe('Live vs fixture classification is an explicit marker on the tree under
 
     it("check-agent-skills checks the invoked script's tree, not cwd's git root", () => {
         assertProgramExists('check');
-        const fixture = createTempHarnessRepo({ claudeSkills: 'empty' });
-        const cursorSkills = listRelativeFiles(path.join(fixture, '.cursor/skills'));
-        const claudeSkills = listRelativeFiles(path.join(fixture, '.claude/skills'));
-        expect(claudeSkills, 'precondition: fixture .cursor/skills and .claude/skills must differ').not.toEqual(
-            cursorSkills,
+        const drifted = validOpencodeJson();
+        drifted['skills'] = { paths: ['./.cursor/skills'] };
+        const fixture = createTempHarnessRepo({ opencode: drifted });
+        const skills = asRecord(
+            asRecord(parseJsonFile(path.join(fixture, '.opencode/opencode.json'), 'fixture opencode.json'), 'opencode')[
+                'skills'
+            ],
+            'skills',
         );
+        expect(skills['paths'], 'precondition: fixture skills.paths must disagree with the canonical dir').toEqual([
+            './.cursor/skills',
+        ]);
 
         const result = runCheckScript(fixture, repoRoot);
         expect(
@@ -1000,7 +978,7 @@ describe('OpenCode config tracks the manifest', () => {
         expect(parsed['model'], 'opencode.json model must be xai/grok-4.7').toBe('xai/grok-4.7');
         expect(build['model'], 'agent.build.model must be xai/grok-4.7').toBe('xai/grok-4.7');
         expect(specToShip['model'], 'agent["spec-to-ship"].model must be xai/grok-4.7').toBe('xai/grok-4.7');
-        expect(build['variant'], 'agent.build.variant must be xhigh').toBe('xhigh');
+        expect(build['variant'], 'agent.build.variant must be high').toBe('high');
         expect(specToShip['variant'], 'agent["spec-to-ship"].variant must be xhigh').toBe('xhigh');
         const provider = asRecord(asRecord(parsed['provider'], 'provider')['xai'], 'provider.xai');
         const grok = asRecord(asRecord(provider['models'], 'provider.xai.models')['grok-4.7'], 'grok-4.7');
@@ -1013,8 +991,15 @@ describe('OpenCode config tracks the manifest', () => {
         for (const name of agentOrder) {
             const content = readUtf8(path.join(repoRoot, '.opencode/agents', `${name}.md`));
             const frontmatter = content.split('---')[1] ?? '';
-            expect(frontmatter, `.opencode/agents/${name}.md model`).toMatch(/^model: xai\/grok-4\.7$/m);
-            expect(frontmatter, `.opencode/agents/${name}.md variant`).toMatch(/^variant: xhigh$/m);
+            const variant = donorColumns[name].opencode_variant;
+            expect(frontmatter, `.opencode/agents/${name}.md model`).toContain(`model: ${donorColumns[name].opencode}`);
+            if (variant === null) {
+                expect(frontmatter, `.opencode/agents/${name}.md must omit variant`).not.toMatch(/^variant:/m);
+            } else {
+                expect(frontmatter, `.opencode/agents/${name}.md variant`).toMatch(
+                    new RegExp(`^variant: ${variant}$`, 'm'),
+                );
+            }
         }
     });
 
@@ -1050,8 +1035,9 @@ describe('Manifest validation is fail-closed', () => {
                 'test-author': base.agents['test-author'],
                 coder: {
                     claude: base.agents.coder.claude,
-                    cursor: base.agents.coder.cursor,
+                    claude_effort: base.agents.coder.claude_effort,
                     opencode: base.agents.coder.opencode,
+                    opencode_variant: base.agents.coder.opencode_variant,
                     readonly: 'false',
                     phase: base.agents.coder.phase,
                 },
@@ -1059,7 +1045,6 @@ describe('Manifest validation is fail-closed', () => {
                 verifier: base.agents.verifier,
             },
             orchestrator: base.orchestrator,
-            opencode_variant: base.opencode_variant,
             rationale: base.rationale,
         };
         const root = createTempHarnessRepo({ models: manifest });
@@ -1067,7 +1052,7 @@ describe('Manifest validation is fail-closed', () => {
         expect(result.code, 'check-agent-skills must exit non-zero when readonly is a string').not.toBe(0);
     });
 
-    it('unexplained cursor or claude deviation fails validation', () => {
+    it('unexplained claude deviation fails validation', () => {
         assertProgramExists('check');
         const manifest = validManifest();
         manifest.agents.coder = { ...manifest.agents.coder, claude: 'sonnet' };
@@ -1079,12 +1064,14 @@ describe('Manifest validation is fail-closed', () => {
         ).not.toBe(0);
     });
 
-    it('missing opencode_variant fails validation', () => {
+    it('missing orchestrator variant fails validation', () => {
         assertProgramExists('check');
-        const { opencode_variant: _dropped, ...manifest } = validManifest();
-        const root = createTempHarnessRepo({ models: manifest });
+        const manifest = validManifest();
+        const root = createTempHarnessRepo({
+            models: { ...manifest, orchestrator: { opencode: manifest.orchestrator.opencode } },
+        });
         const result = runNpm(root, 'check-agent-skills');
-        expect(result.code, 'check-agent-skills must exit non-zero without opencode_variant').not.toBe(0);
+        expect(result.code, 'check-agent-skills must exit non-zero without orchestrator.opencode_variant').not.toBe(0);
     });
 
     it('a #variant suffix on an opencode id fails validation', () => {
@@ -1100,7 +1087,7 @@ describe('Manifest validation is fail-closed', () => {
         assertProgramExists('check');
         const root = createTempHarnessRepo({ skillSymlink: 'linked-skill.md' });
         const result = runNpm(root, 'check-agent-skills');
-        expect(result.code, 'check-agent-skills must exit non-zero when .cursor/skills contains a symlink').not.toBe(0);
+        expect(result.code, 'check-agent-skills must exit non-zero when .claude/skills contains a symlink').not.toBe(0);
     });
 });
 

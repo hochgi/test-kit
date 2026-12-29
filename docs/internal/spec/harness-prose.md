@@ -2,7 +2,7 @@
 
 Current truth for the *content* of this repository's agent harness: the five
 phase agents, the `spec-to-ship` command, the phase and support skills, the
-`.cursor/rules` blinkers, and the three repo-root agent entrypoints
+`.harness/blinkers` blinkers, and the three repo-root agent entrypoints
 (`CONTEXT.md`, `AGENTS.md`, `CLAUDE.md`). One file, not a pile of packet
 histories.
 
@@ -130,7 +130,7 @@ agent.
 
 ### Requirement: spec-to-ship names add-adapter as the adapter packet-shaping step
 `.claude/commands/spec-to-ship.md` and
-`.cursor/skills/spec-to-ship/SKILL.md` SHALL name `/add-adapter` as the
+`.claude/skills/spec-to-ship/SKILL.md` SHALL name `/add-adapter` as the
 step that shapes an adapter or probe packet before the five phases.
 They SHALL NOT fold the add-adapter question set into `/spec-to-ship`
 itself.
@@ -140,24 +140,21 @@ itself.
 - **THEN** it contains `add-adapter`
 
 #### Scenario: spec-to-ship skill names add-adapter
-- **WHEN** `.cursor/skills/spec-to-ship/SKILL.md` is read
+- **WHEN** `.claude/skills/spec-to-ship/SKILL.md` is read
 - **THEN** it contains `add-adapter`
 
 ### Requirement: Generated agent mirrors carry readonly from the manifest
-After a successful `sync-agent-skills`, `.cursor/agents/reviewer.md` and
-`.cursor/agents/verifier.md` SHALL have YAML `readonly: true`;
-`.cursor/agents/spec-author.md`, `.cursor/agents/test-author.md`, and
-`.cursor/agents/coder.md` SHALL have `readonly: false`. The OpenCode
+After a successful `sync-agent-skills`, the OpenCode
 reviewer and verifier mirrors SHALL deny the edit permission.
 
 `.opencode/agents/` SHALL contain the same five agent markdown filenames,
 and `.opencode/commands/` SHALL contain `spec-to-ship.md` and
 `add-adapter.md`.
 
-#### Scenario: Cursor readonly flags match the manifest
-- **WHEN** the five `.cursor/agents/<name>.md` files are parsed after a
+#### Scenario: OpenCode edit permission matches the manifest
+- **WHEN** the five `.opencode/agents/<name>.md` files are parsed after a
   consistent sync
-- **THEN** `readonly` is false, false, false, true, true in phase order
+- **THEN** `edit: deny` is absent, absent, absent, present, present in agent order
 
 #### Scenario: OpenCode reviewer and verifier deny edit
 - **WHEN** `.opencode/agents/reviewer.md` and `.opencode/agents/verifier.md`
@@ -171,8 +168,8 @@ and `.opencode/commands/` SHALL contain `spec-to-ship.md` and
   the commands directory contains `spec-to-ship.md` and `add-adapter.md`
 
 ### Requirement: Generated command mirrors include add-adapter
-After a successful `sync-agent-skills`, `.cursor/commands/` and
-`.opencode/commands/` SHALL each contain `add-adapter.md`.
+After a successful `sync-agent-skills`,
+`.opencode/commands/` SHALL contain `add-adapter.md`.
 
 There SHALL NOT be a `.opencode/agents/add-adapter.md` or a sixth
 pipeline agent. The generated OpenCode command MAY keep the existing
@@ -180,7 +177,7 @@ translator `agent: spec-to-ship` binding (the primary orchestrator,
 which already allows `question`).
 
 #### Scenario: Cursor and OpenCode command mirrors include add-adapter
-- **WHEN** `.cursor/commands/` and `.opencode/commands/` are listed after
+- **WHEN** `.opencode/commands/` is listed after
   a consistent sync
 - **THEN** each directory contains `add-adapter.md`
 
@@ -189,7 +186,7 @@ which already allows `question`).
 - **THEN** it does not contain `add-adapter.md`
 
 ### Requirement: Support skills exist under the Cursor canonical tree
-`.cursor/skills/` SHALL contain a `SKILL.md` in each of these
+`.claude/skills/` SHALL contain a `SKILL.md` in each of these
 directories: `engineering-principles`, `regression-dog`,
 `pr-review-style`, `hotspot-expansion-review`, `mutation-testing`,
 `component-testing`, and `add-adapter`, and in
@@ -207,20 +204,20 @@ Donor service names SHALL NOT leak into the ported skills: none of
 `pnpm verify` or `lefthook`.
 
 #### Scenario: seven support skills are present
-- **WHEN** `.cursor/skills/` is listed
+- **WHEN** `.claude/skills/` is listed
 - **THEN** it contains directories named `engineering-principles`,
   `regression-dog`, `pr-review-style`, `hotspot-expansion-review`,
   `mutation-testing`, `component-testing`, and `add-adapter`, each with a
   `SKILL.md`
 
 #### Scenario: six phase skills are present
-- **WHEN** `.cursor/skills/` is listed
+- **WHEN** `.claude/skills/` is listed
 - **THEN** it contains directories named `spec-to-ship`, `write-spec`,
   `write-failing-tests`, `code-to-green`, `review-changes`, and
   `verify-changes`, each with a `SKILL.md`
 
 #### Scenario: service-shaped donor skills are absent
-- **WHEN** `.cursor/skills/` is listed
+- **WHEN** `.claude/skills/` is listed
 - **THEN** it has no directory named `slack-driven-sessions`,
   `post-deploy-verify`, `help-docs-sync`, `refactor-to-hexagonal`,
   `10-http-boundaries`, `extend-test-kit`, or `add-module`
@@ -231,7 +228,7 @@ Donor service names SHALL NOT leak into the ported skills: none of
 - **THEN** none of them contains `pnpm verify` or `lefthook`
 
 ### Requirement: add-adapter skill is the in-repo extender contract
-`.cursor/skills/add-adapter/SKILL.md` SHALL exist. It is the in-repo
+`.claude/skills/add-adapter/SKILL.md` SHALL exist. It is the in-repo
 authoring guide that the donor repository's `extend-test-kit` lacked: the
 seven-step walkthrough from `docs/architecture.md` ("Adding a New Domain
 Package: Walkthrough") plus `examples/grpc-client` as the extender
@@ -271,23 +268,23 @@ The skill SHALL state that its output is a packet (scope and shape), not
 a spec (behaviour).
 
 #### Scenario: add-adapter skill exists under the Cursor canonical tree
-- **WHEN** `.cursor/skills/add-adapter/` is listed
+- **WHEN** `.claude/skills/add-adapter/` is listed
 - **THEN** it contains `SKILL.md`
 
 #### Scenario: skill is not the stale consumer copy
-- **WHEN** `.cursor/skills/add-adapter/SKILL.md` is read
+- **WHEN** `.claude/skills/add-adapter/SKILL.md` is read
 - **THEN** it contains `npm` and `workspaces` and `packages/`, and it
   does not contain `pnpm workspaces`, `pnpm link`,
   `Missing (author these)`, or a hardcoded `/Users/` checkout path
 
 #### Scenario: skill teaches the seven-step walkthrough and contract guard
-- **WHEN** `.cursor/skills/add-adapter/SKILL.md` is read
+- **WHEN** `.claude/skills/add-adapter/SKILL.md` is read
 - **THEN** it contains `Adding a New Domain Package`, names call shape,
   pending call, probe, adapter, `ProbedResource`, `forward`, and
   factory, and contains `examples/grpc-client`
 
 #### Scenario: skill names the known question set
-- **WHEN** `.cursor/skills/add-adapter/SKILL.md` is read
+- **WHEN** `.claude/skills/add-adapter/SKILL.md` is read
 - **THEN** it contains `too thin`, `too fat`, `just right`,
   `{method, args}`, `{sql, parameters}`, `{commandName, command, input}`,
   `programmable mock`, `hybrid`, `function-boundary` or
@@ -297,13 +294,13 @@ a spec (behaviour).
   `SqlDriver`, `createProbed`, and `@hochgi/test-kit-`
 
 #### Scenario: skill packet skeleton owns scope not behaviour
-- **WHEN** `.cursor/skills/add-adapter/SKILL.md` is read
+- **WHEN** `.claude/skills/add-adapter/SKILL.md` is read
 - **THEN** it contains `docs/internal/packets/`, `Depends on:`,
   `Goldilocks`, `40`, and states that the packet owns scope and the spec
   owns behaviour
 
 ### Requirement: component-testing teaches this repo's current API in Vitest
-`.cursor/skills/component-testing/SKILL.md` SHALL be written for this
+`.claude/skills/component-testing/SKILL.md` SHALL be written for this
 repository (test-kit is the artifact under development) **and** SHALL be the
 canonical 2.x API card that consumers copy. It SHALL name `createRig` as the
 lifecycle-owner factory and SHALL NOT name `createHarness`. It SHALL show a
@@ -339,25 +336,25 @@ This capability does not compile markdown fences with `tsc`. Declaration in
 the same fence is the observable boundary for undeclared `rig`.
 
 #### Scenario: component-testing names createRig not createHarness
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it contains `createRig` and does not contain `createHarness`
 
 #### Scenario: component-testing keeps the harness option key
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it contains a factory options example that includes
   `harness:` as a property name next to a `rig` value
 
 #### Scenario: component-testing uses Vitest fake timers in-repo and names Jest drain
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it contains `vi.useFakeTimers` and contains
   `jest.advanceTimersByTimeAsync`
 
 #### Scenario: component-testing is not pinned to v1.0.0
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it does not contain the string `v1.0.0`
 
 #### Scenario: Jest and Vitest clocks are not presented as interchangeable
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it states that `jestFakeClock` uses synchronous
   `advanceTimersByTime` plus one `Promise.resolve`, that `viFakeClock`
   prefers `advanceTimersByTimeAsync`, and it tells Jest consumers to use
@@ -365,14 +362,14 @@ the same fence is the observable boundary for undeclared `rig`.
 
 #### Scenario: component-testing TypeScript fences declare rig before using it
 - **WHEN** each fenced `typescript` or `ts` code block in
-  `.cursor/skills/component-testing/SKILL.md` is read, including fences
+  `.claude/skills/component-testing/SKILL.md` is read, including fences
   whose opening line has 0–3 leading spaces
 - **THEN** every block that contains the identifier `rig` also contains
   a `const rig`, `let rig`, or destructuring binding that includes
   `rig` in that same block
 
 ### Requirement: component-testing cardinality exactly and none require within
-`.cursor/skills/component-testing/SKILL.md` SHALL show `Expectations.exactly`
+`.claude/skills/component-testing/SKILL.md` SHALL show `Expectations.exactly`
 and `Expectations.none` with a `within` option on every call, matching
 `packages/core/src/types.ts` (`RequiredWithinOptions`). It SHALL state the
 arity asymmetry: `atLeast(n, options?)` MAY omit `within`; `exactly` and
@@ -383,19 +380,19 @@ or `expect.none()` with no second-argument options object.
 
 #### Scenario: every exactly call supplies within
 - **WHEN** fenced `typescript` or `ts` blocks in
-  `.cursor/skills/component-testing/SKILL.md` are scanned for
+  `.claude/skills/component-testing/SKILL.md` are scanned for
   `expect.exactly(`
 - **THEN** every such call includes a `within` option in the same call, and
   at least one call is of the shape `expect.exactly(3, { within: … })`
 
 #### Scenario: skill states the within asymmetry
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it contains `atLeast`, `exactly`, `none`, and `within`, and it
   states that `exactly` and `none` require `within` while `atLeast` may omit
   it
 
 ### Requirement: component-testing teaches the missing 2.x probe surface
-`.cursor/skills/component-testing/SKILL.md` SHALL teach these live names from
+`.claude/skills/component-testing/SKILL.md` SHALL teach these live names from
 `packages/*/src`. Each SHALL appear in a fenced `typescript` or `ts` block,
 not only in prose:
 
@@ -424,53 +421,53 @@ inherit `filter()`.
 
 #### Scenario: observation is demonstrated in sequence
 - **WHEN** fenced `typescript` or `ts` blocks in
-  `.cursor/skills/component-testing/SKILL.md` are read
+  `.claude/skills/component-testing/SKILL.md` are read
 - **THEN** at least one block contains `observation(` and
   `rig.expect.sequence`, and the file contains `from '@hochgi/test-kit'`
   together with `observation`
 
 #### Scenario: allOf is demonstrated
 - **WHEN** fenced `typescript` or `ts` blocks in
-  `.cursor/skills/component-testing/SKILL.md` are read
+  `.claude/skills/component-testing/SKILL.md` are read
 - **THEN** at least one block contains `rig.expect.allOf(`
 
 #### Scenario: drain family is demonstrated
 - **WHEN** fenced `typescript` or `ts` blocks in
-  `.cursor/skills/component-testing/SKILL.md` are read
+  `.claude/skills/component-testing/SKILL.md` are read
 - **THEN** they jointly contain `drain(`, `drainAndReject(`, and
   `drainAndForward(`
 
 #### Scenario: synchronous assertions are demonstrated
 - **WHEN** fenced `typescript` or `ts` blocks in
-  `.cursor/skills/component-testing/SKILL.md` are read
+  `.claude/skills/component-testing/SKILL.md` are read
 - **THEN** they jointly contain `expect.calledTimes(`, `expect.neverCalled(`,
   and `expect.called(`
 
 #### Scenario: QueryProbe.sql matchers are taught and queries is absent
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** a fenced `typescript` or `ts` block contains `sql(`, the file
   shows a string matcher, a `RegExp` matcher, and a function matcher for
   `sql`, and the file does not contain `probe.queries`, `QueryProbe.queries`,
   or `db.probe.queries`
 
 #### Scenario: probe admin and rig.reset keepRules are taught
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it contains `clearRules(`, `clearCalls(`, `resetProbe(`, and
   `rig.reset(`, and it contains `keepRules`
 
 #### Scenario: CreateRigOptions keys are named
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it contains `clock`, `defaultTimeout`, and `safetyTimeout` as
   `createRig` option names
 
 #### Scenario: on is not taught as universal
-- **WHEN** `.cursor/skills/component-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/component-testing/SKILL.md` is read
 - **THEN** it contains `MethodProbe`, `BullQueueProbe`, `QueryProbe`,
   `.sql(`, and `filter()`, and it states that `QueryProbe` has no `.on`
 
 ### Requirement: harness-prose TypeScript fence scan includes CommonMark indent
 The harness-prose gate that extracts fenced `typescript` / `ts` blocks from
-`.cursor/skills/component-testing/SKILL.md` SHALL treat an opening fence with
+`.claude/skills/component-testing/SKILL.md` SHALL treat an opening fence with
 0–3 leading spaces as a fence, and a closing fence with 0–3 leading spaces
 as its close (CommonMark). A snippet whose only such fence is indented, uses
 the identifier `rig`, and does not declare `rig` in that block SHALL fail the
@@ -489,25 +486,25 @@ boundaries.
 - **WHEN** a markdown string whose only `typescript` fence is indented by 1–3
   spaces uses identifier `rig` and does not declare `rig` in that block
 - **THEN** the rig-declaration check used for
-  `.cursor/skills/component-testing/SKILL.md` fails for that snippet
+  `.claude/skills/component-testing/SKILL.md` fails for that snippet
 
 
 ### Requirement: write-failing-tests no longer warns agents off component-testing
-`.cursor/skills/write-failing-tests/SKILL.md` SHALL NOT tell the agent to
+`.claude/skills/write-failing-tests/SKILL.md` SHALL NOT tell the agent to
 ignore `component-testing`. Lifecycle close in that skill SHALL be
 `rig.close()`, not `harness.close()`.
 
 #### Scenario: ignore-this-skill warning is gone
-- **WHEN** `.cursor/skills/write-failing-tests/SKILL.md` is read
+- **WHEN** `.claude/skills/write-failing-tests/SKILL.md` is read
 - **THEN** it does not contain `Do not follow` and does not contain
   `Ignore this skill`
 
 #### Scenario: write-failing-tests closes a rig
-- **WHEN** `.cursor/skills/write-failing-tests/SKILL.md` is read
+- **WHEN** `.claude/skills/write-failing-tests/SKILL.md` is read
 - **THEN** it contains `rig.close()` and does not contain `harness.close()`
 
 ### Requirement: mutation-testing skill is the Stryker how-to
-`.cursor/skills/mutation-testing/SKILL.md` SHALL tell the agent how to
+`.claude/skills/mutation-testing/SKILL.md` SHALL tell the agent how to
 run this repository's mutation and CRAP gates: `test:mutation`,
 `test:mutation:changed`, `crap`, `crap:changed`, and that Stryker uses
 `vitest.mutation.config.ts` so mutants in `src` are loaded. It SHALL
@@ -517,24 +514,24 @@ that a zero-mutant report is a failure. It SHALL name
 and tell phase 5 to hand-apply survivors before treating them as missing
 tests. It SHALL name [stryker-js#6183](https://github.com/stryker-mutator/stryker-js/issues/6183)
 and tell the agent to treat a zero-mutant success as that failure mode.
-It SHALL NOT mention `pnpm verify`, `lefthook`, or `pnpm crap`. Canonical path remains `.cursor/skills/`;
+It SHALL NOT mention `pnpm verify`, `lefthook`, or `pnpm crap`. Canonical path remains `.claude/skills/`;
 `sync-agent-skills` must run after the edit.
 
 #### Scenario: mutation-testing instructs the current Stryker how-to
-- **WHEN** `.cursor/skills/mutation-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/mutation-testing/SKILL.md` is read
 - **THEN** it contains `test:mutation`, `crap:changed`,
   `vitest.mutation.config.ts`, and `dist`
 
 #### Scenario: mutation-testing names the two upstream risks
-- **WHEN** `.cursor/skills/mutation-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/mutation-testing/SKILL.md` is read
 - **THEN** it contains `6192` and `6183`
 
 #### Scenario: mutation-testing does not import donor service machinery
-- **WHEN** `.cursor/skills/mutation-testing/SKILL.md` is read
+- **WHEN** `.claude/skills/mutation-testing/SKILL.md` is read
 - **THEN** it does not contain `pnpm crap`, `pnpm verify`, or `lefthook`
 
-### Requirement: Glob-scoped blinkers live under .cursor/rules
-`.cursor/rules/` SHALL contain these Cursor `.mdc` files:
+### Requirement: Glob-scoped blinkers live under .harness/blinkers
+`.harness/blinkers/` SHALL contain these Cursor `.mdc` files:
 
 - `12-no-escape-hatches.mdc` — glob covering `packages/**/*.ts`
 - `13-method-readability.mdc` — glob covering `packages/**/*.ts`
@@ -549,13 +546,13 @@ It SHALL NOT mention `pnpm verify`, `lefthook`, or `pnpm crap`. Canonical path r
 
 It SHALL NOT contain `component-testing.mdc` or `10-http-boundaries.mdc`.
 
-Tracked markdown under `.cursor/agents/`, `.claude/agents/`,
-`.cursor/skills/`, and `.claude/skills/` that points at `.cursor/rules/`
+Tracked markdown under `.claude/agents/`,
+`.claude/skills/`, and `.claude/skills/` that points at `.harness/blinkers/`
 SHALL use the word `blinker` or `blinkers` and SHALL NOT call those
 files "rules" (the published API already owns `Rule`).
 
 #### Scenario: portable blinker files exist
-- **WHEN** `.cursor/rules/` is listed
+- **WHEN** `.harness/blinkers/` is listed
 - **THEN** it contains `12-no-escape-hatches.mdc`,
   `13-method-readability.mdc`, `15-commands-over-hand-edits.mdc`,
   `complexity-budget.mdc`, `00-architecture-ratchet.mdc`, and
@@ -582,34 +579,34 @@ files "rules" (the published API already owns `Rule`).
 - **THEN** it contains `npm run lint`
 
 #### Scenario: dropped donor blinkers are absent
-- **WHEN** `.cursor/rules/` is listed
+- **WHEN** `.harness/blinkers/` is listed
 - **THEN** it does not contain `component-testing.mdc` or
   `10-http-boundaries.mdc`
 
 #### Scenario: agent and skill prose calls them blinkers
-- **WHEN** tracked markdown under `.cursor/agents/`, `.claude/agents/`,
-  `.cursor/skills/`, and `.claude/skills/` that contains the path
-  `.cursor/rules` is read
+- **WHEN** tracked markdown under `.claude/agents/`,
+  `.claude/skills/`, and `.claude/skills/` that contains the path
+  `.harness/blinkers` is read
 - **THEN** each such file contains `blinker` and does not contain the
   phrase `the rules in`
 
 ### Requirement: engineering-principles agrees the lint ratchet is on
-`.cursor/skills/engineering-principles/SKILL.md` SHALL state that
+`.claude/skills/engineering-principles/SKILL.md` SHALL state that
 `npm run lint` enforces the complexity budget. It SHALL state that there
 are no git hooks. It SHALL NOT claim that `@typescript-eslint/no-explicit-any`
 is off. It SHALL NOT claim that this repository's ESLint does not
 enforce the complexity budget.
 
-Canonical path is `.cursor/skills/`. After editing it, `sync-agent-skills`
+Canonical path is `.claude/skills/`. After editing it, `sync-agent-skills`
 must run so the Claude mirror matches (existing harness-scaffold check).
 
 #### Scenario: engineering-principles does not claim any is off in ESLint
-- **WHEN** `.cursor/skills/engineering-principles/SKILL.md` is read
+- **WHEN** `.claude/skills/engineering-principles/SKILL.md` is read
 - **THEN** it does not contain `@typescript-eslint/no-explicit-any` is
   off and does not contain `not an ESLint error`
 
 #### Scenario: engineering-principles names lint as enforcing the budget
-- **WHEN** `.cursor/skills/engineering-principles/SKILL.md` is read
+- **WHEN** `.claude/skills/engineering-principles/SKILL.md` is read
 - **THEN** it contains `npm run lint` and contains `no git hooks`, and
   it does not contain `does not currently enforce`
 
@@ -624,7 +621,7 @@ instruct running `test:mutation`, `stryker run`, or `pnpm crap`.
 `.claude/agents/verifier.md` SHALL name `verify-changes` and `mutation-testing`,
 and SHALL NOT contain the phrase `no mutation testing`. It SHALL tell
 the verifier to run the mutation and CRAP scripts named in
-`verify-changes`. `.cursor/skills/verify-changes/SKILL.md` SHALL tell
+`verify-changes`. `.claude/skills/verify-changes/SKILL.md` SHALL tell
 the verifier to run `npm run test:mutation:changed` and
 `npm run crap:changed` in addition to `npm run check`. It SHALL NOT
 state that this repository has no mutation testing. It SHALL state that
@@ -652,7 +649,7 @@ a zero-mutant Stryker success is a defect.
   contain the phrase `no mutation testing`
 
 #### Scenario: verify-changes runs the coverage-quality scripts
-- **WHEN** `.cursor/skills/verify-changes/SKILL.md` is read
+- **WHEN** `.claude/skills/verify-changes/SKILL.md` is read
 - **THEN** it contains `test:mutation:changed` and `crap:changed`, and
   does not contain the phrase `no mutation testing`
 
@@ -694,7 +691,7 @@ Definitions SHALL match current published usage, not invented synonyms:
 - **Harness** is the agent pipeline (tools, prompts, loop, gates,
   skills). Prose SHALL qualify it as "agent harness" where the library
   sense could be meant.
-- **Blinker** is a file under `.cursor/rules/`.
+- **Blinker** is a file under `.harness/blinkers/`.
 - **Packet** is a scoped work item under `docs/internal/packets/` that
   owns shape; the spec delta owns behaviour.
 
@@ -720,8 +717,8 @@ Definitions SHALL match current published usage, not invented synonyms:
 The three live collisions SHALL be explicit in the `_Avoid_:` lists:
 
 - **Rule** (published API) SHALL ban using that word for the 13 numbered
-  Design Rules in `docs/concepts.md` and for `.cursor/rules/` files.
-- **Blinker** SHALL ban calling `.cursor/rules/` files "rules".
+  Design Rules in `docs/concepts.md` and for `.harness/blinkers/` files.
+- **Blinker** SHALL ban calling `.harness/blinkers/` files "rules".
 - **Harness** (agent pipeline) SHALL ban using that word for the
   lifecycle owner. **Rig** SHALL ban using "Harness" as the name of that
   owner. The **Harness** or **Rig** entry SHALL include one sentence that
@@ -742,7 +739,7 @@ here.
 #### Scenario: Rule and Blinker Avoid lists split the three meanings
 - **WHEN** the Rule and Blinker sections of `CONTEXT.md` are read
 - **THEN** Rule's `_Avoid_:` list names blinkers and Design Rules, and
-  Blinker's `_Avoid_:` list forbids calling `.cursor/rules/` files
+  Blinker's `_Avoid_:` list forbids calling `.harness/blinkers/` files
   "rules"
 
 #### Scenario: Harness and Rig point at the ADR
@@ -771,12 +768,12 @@ It SHALL state that this repository is the `@hochgi/test-kit` npm
 workspace of published packages.
 
 It SHALL name these layout paths: `packages/`, `examples/`, `docs/`,
-`.cursor/`, `.claude/`, `.opencode/`, `.harness/`.
+`.claude/`, `.opencode/`, `.harness/`.
 
 It SHALL name the commands `npm run check`, `npm run build`, and
 `npm test`.
 
-It SHALL call `.cursor/rules/` files blinkers.
+It SHALL call `.harness/blinkers/` files blinkers.
 
 It SHALL state these testing facts:
 
@@ -817,7 +814,7 @@ as the current S3 backing. It SHALL NOT contain `no Docker needed`.
 
 #### Scenario: AGENTS.md names layout paths and check commands
 - **WHEN** `AGENTS.md` is read
-- **THEN** it contains `packages/`, `examples/`, `docs/`, `.cursor/`,
+- **THEN** it contains `packages/`, `examples/`, `docs/`,
   `.claude/`, `.opencode/`, `.harness/`, `npm run check`,
   `npm run build`, and `npm test`
 
@@ -863,7 +860,7 @@ It SHALL inventory Claude Code assets at `.claude/agents/`,
 files `spec-to-ship` and `add-adapter`. It SHALL include a
 canonical-source table that states:
 
-- skills are canonical in `.cursor/skills`
+- skills are canonical in `.claude/skills`
 - agents are canonical in `.claude/agents`
 - commands are canonical in `.claude/commands`
 - per-phase model targeting is canonical in `.harness/models.json`
@@ -884,7 +881,7 @@ or `always()`. It SHALL NOT contain `cursor-grok-4.7-xhigh`,
 #### Scenario: CLAUDE.md inventories Claude assets and the canonical table
 - **WHEN** `CLAUDE.md` is read
 - **THEN** it contains `.claude/agents`, `.claude/commands`,
-  `.claude/skills`, `.cursor/skills`, and `.harness/models.json`
+  `.claude/skills`, `.claude/skills`, and `.harness/models.json`
 
 #### Scenario: CLAUDE.md inventories spec-to-ship and add-adapter commands
 - **WHEN** `CLAUDE.md` is read
@@ -919,7 +916,7 @@ sequenceDiagram
   participant CursorA as cursor/agents
   participant OpenA as opencode/agents
   Auth->>Auth: write .claude/agents and .claude/commands
-  Auth->>Auth: rewrite .cursor/skills including component-testing
+  Auth->>Auth: rewrite .claude/skills including component-testing
   Auth->>Sync: npm run sync-agent-skills
   Sync->>Sync: rsync skills cursor to claude
   Sync->>CursorA: generate from claude/agents
@@ -1004,16 +1001,16 @@ sequenceDiagram
 | Delete the write-failing-tests "ignore this skill" warning once the rewrite is true; lifecycle close is `rig.close()` | Stopgap becomes a lie the moment the skill is current | Ticket |
 | `mutation-testing` is the Stryker how-to for this repository | RD-24153 landed: `vitest.mutation.config.ts` aliases `@hochgi/*` to `src`, `npm test` still uses `dist/` | Spike measurement + ticket |
 | Port blinkers `12`, `13`, `15`, plus adapted ratchet, BSSN, and complexity-budget; re-anchor globs to `packages/**/*.ts` | Ticket named those three as nearly-as-is; coder allocation also names ratchet, BSSN, and the budget. P06's ESLint did not enforce complexity, and there are no git hooks — the budget file must not claim a hook. P09 (RD-24150) then turned the budget numbers on in ESLint as a ratchet (`npm run lint`); the blinker still must not claim a git hook | Ticket + source (`.eslintrc.json`; `ci-gate.md`) + RD-24150 |
-| Call `.cursor/rules/` contents blinkers in agent/skill prose | `Rule` is a published API concept; RD-24143 spent a major version killing the collision | Ticket |
+| Call `.harness/blinkers/` contents blinkers in agent/skill prose | `Rule` is a published API concept; RD-24143 spent a major version killing the collision | Ticket |
 | Do not port `10-http-boundaries`, hexagonal refactor, `component-testing.mdc`, Slack/post-deploy/help-docs, `extend-test-kit`, `add-module` | Service-shaped; dead in a library monorepo. P08 (RD-24149) then inverted `extend-test-kit` into the in-repo `add-adapter` skill rather than porting it; the donor directory names stay banned | Ticket + RD-24149 |
 | Do not add `check-agent-skills` to the five-step `npm run check` chain | P00 pinned that chain; scaffold tests (and these) already invoke the script under `npm test` | Source (`ci-gate.md`, `harness-scaffold.md` out of scope) |
-| Extend ci-gate's gate-prose scan to `.cursor/rules/` | New blinkers can describe the gate; leaving them unscanned would hide a `lefthook` copy-paste | Ticket ("new skill prose must comply") + source (ci-gate test lists dirs) |
+| Extend ci-gate's gate-prose scan to `.harness/blinkers/` | New blinkers can describe the gate; leaving them unscanned would hide a `lefthook` copy-paste | Ticket ("new skill prose must comply") + source (ci-gate test lists dirs) |
 | Close the core-public-api known-gap row about `createHarness` in component-testing | This packet owns that rewrite | Source (`core-public-api.md` known gaps) + ticket |
 | No public API / version bump | Harness markdown and repo tests only | Source |
 | Apply the P07 delta to `harness-prose.md`, not a new capability file | P06 deferred these three files from that capability; they are agent-facing prose, not scaffold machinery | Source (`harness-prose.md` out of scope) + ticket |
 | Copy a donor glossary *shape* (term, definition, `_Avoid_:`), not its content | The donor `CONTEXT.md` was not on its default-branch root; the ticket named the shape | Ticket + sibling lookup (file absent on default branch) |
 | Sixteen glossary terms, including Porcelain / Plumbing / Goldilocks boundary | Ticket listed them as taken from `docs/concepts.md`. Those three live in root `README.md` and `component-testing`, not in `concepts.md`. Include them anyway — published usage wins over the ticket's path claim | Ticket + source (`README.md`, `docs/concepts.md` headings) |
-| Do not ban `digest` | This repo's `write-spec` does not list digest; a donor glossary's ban would invent a contradiction the ticket told us not to import | Source (`.cursor/skills/write-spec/SKILL.md`) + ticket |
+| Do not ban `digest` | This repo's `write-spec` does not list digest; a donor glossary's ban would invent a contradiction the ticket told us not to import | Source (`.claude/skills/write-spec/SKILL.md`) + ticket |
 | Harness/Rig collision is one sentence plus the P02 ADR path | Ticket required that sentence and named the ADR; the ADR exists at `docs/adr/0001-…` | Ticket + source (ADR file) |
 | Settlement Avoid list bans `return` / `reply` / `respond` | Design Rule 2 already owns that grammar; the glossary must not reintroduce the synonyms | Source (`docs/concepts.md` Design Rules) |
 | AGENTS.md sections are the ticket's list (repo, layout, commands, blinkers, testing, workflow, model targeting) | the donor repository has no root `AGENTS.md` on its default branch; the ticket's heading list is the shape | Ticket + sibling lookup |
@@ -1032,7 +1029,7 @@ sequenceDiagram
 | Ban `probe.queries` / `QueryProbe.queries` / `db.probe.queries` in the skill | That member has never existed; two consumers invented it | Ticket + source (`docs-truth.md`, `packages/sql/src/types.ts`) |
 | Broaden the TypeScript fence extractor to CommonMark 0–3 leading spaces | Rider on this ticket from the RD-24164 fold review | Ticket comment |
 | Do not compile markdown fences with `tsc` | Ticket said compiling "may" subsume the indent gate. Fragments are not a program. String scan for `exactly`/`within` plus declaration-presence is the BSSN gate | Ticket ("may") + source (existing harness-prose gate) |
-| Canonical path remains `.cursor/skills/component-testing/SKILL.md` | Skills fan out Cursor → Claude; do not hand-edit `.claude/skills` | Source (`harness-scaffold.md`) |
+| Canonical path remains `.claude/skills/component-testing/SKILL.md` | Skills fan out Cursor → Claude; do not hand-edit `.claude/skills` | Source (`harness-scaffold.md`) |
 | Do not rewrite `docs/concepts.md` Clock wording in this packet | Ticket scoped the skill. concepts.md still prefers `rig.clock.advance` as uniform across runners — a documented discrepancy, not this packet's surface | Ticket (Done when) |
 | One command covering new package and extend-existing, not two | Two commands would be two phase-0 surfaces to keep in sync; the branch is the first question instead | Ticket |
 | Command and skill named `add-adapter`, not `extend-test-kit` | The donor names stay banned; this is the inverted in-repo guide, pointed inward | Ticket + source (donor-skill ban above) |
@@ -1076,15 +1073,15 @@ sequenceDiagram
 1. `.claude/agents/` has the five phase markdown files; each `model:` equals the manifest `claude` column; reviewer and verifier list no Edit/Write tools.
 2. `.claude/commands/spec-to-ship.md` exists, contains `**Model selection.**`, and does not merge or archive on an open PR.
 3. After sync, Cursor agent `readonly` is false/false/false/true/true; OpenCode reviewer and verifier deny edit; OpenCode agents and commands trees are populated.
-4. Editing a generated `.cursor/agents` file makes `check-agent-skills` exit non-zero.
-5. `.cursor/skills/` has the seven support skills (including `add-adapter`) plus the six phase skills, and does not have the listed service-shaped donor skills; ported support skills do not name a donor service / pnpm verify / lefthook.
+4. Editing a generated `.opencode/agents` file makes `check-agent-skills` exit non-zero.
+5. `.claude/skills/` has the seven support skills (including `add-adapter`) plus the six phase skills, and does not have the listed service-shaped donor skills; ported support skills do not name a donor service / pnpm verify / lefthook.
 6. `component-testing` names `createRig` (not `createHarness`), shows `harness: rig`, uses `vi.useFakeTimers`, does not pin `v1.0.0`, states the two clocks separately, tells Jest consumers to `await jest.advanceTimersByTimeAsync` when continuations must drain, and every `typescript`/`ts` fence that uses `rig` (including CommonMark-indented fences) declares `rig` in the same fence.
 7. `write-failing-tests` has no ignore-this-skill warning and says `rig.close()`.
 8. `mutation-testing` is the Stryker how-to: `test:mutation`, `crap:changed`, `vitest.mutation.config.ts`, `dist`, `6192`, `6183`; not donor `pnpm crap` machinery.
-9. `.cursor/rules/` has the six blinker files with the stated globs / alwaysApply, including `packages/` globs on the two architecture blinkers; dropped donor blinkers are absent; complexity-budget names 12 / 4 / 80 / 5 and `npm run lint` and does not claim a hook; agent/skill prose that mentions `.cursor/rules` says blinker.
+9. `.harness/blinkers/` has the six blinker files with the stated globs / alwaysApply, including `packages/` globs on the two architecture blinkers; dropped donor blinkers are absent; complexity-budget names 12 / 4 / 80 / 5 and `npm run lint` and does not claim a hook; agent/skill prose that mentions `.harness/blinkers` says blinker.
 10. Each canonical agent names its phase skill; coder and reviewer do not run Stryker/CRAP; reviewer names `pr-review-style`; verifier names `verify-changes` and `mutation-testing` and runs the mutation/CRAP scripts.
 11. Empty-canonical skip still holds on fixtures; the live `.claude/agents` and `.claude/commands` trees each contain `*.md`.
-12. Gate-describing markdown under `.cursor/rules/` is in the ci-gate scan.
+12. Gate-describing markdown under `.harness/blinkers/` is in the ci-gate scan.
 13. The component-testing known-gap row is gone from `core-public-api.md`.
 14. Tests for these scenarios run under root `npm test` and are in the root `format:check` glob.
 15. Root `CONTEXT.md` exists; each of the sixteen terms is a heading with `_Avoid_:`; the file has no `typescript`/`ts`/`bash`/`sh` fences, no `npm run`, no `SHALL`, no `TODO`.
@@ -1101,10 +1098,10 @@ sequenceDiagram
 26. That command names the `add-adapter` skill, contains `AskUserQuestion`, and branches on new `packages/<domain>/` vs extending an existing probe.
 27. That command writes under `docs/internal/packets/` with `Depends on:`, does not write a spec delta, and does not run `/spec-to-ship`.
 28. That command stops without a packet on novel work and names grilling as the fallback.
-29. `.cursor/skills/add-adapter/SKILL.md` exists, contains `npm` / `workspaces` / `packages/`, and contains none of `pnpm workspaces`, `pnpm link`, `Missing (author these)`, or a hardcoded checkout path.
+29. `.claude/skills/add-adapter/SKILL.md` exists, contains `npm` / `workspaces` / `packages/`, and contains none of `pnpm workspaces`, `pnpm link`, `Missing (author these)`, or a hardcoded checkout path.
 30. That skill names the architecture walkthrough heading, the seven-step topics, `examples/grpc-client`, and the known question set (Goldilocks trio, three call shapes, four categories, PGlite, testcontainers, `ProbedResource` lifecycle, default-forward vs park, strictly optional sugars, `SqlDriver`, `createProbed`, `@hochgi/test-kit-`).
 31. That skill's packet skeleton includes `docs/internal/packets/`, `Depends on:`, Goldilocks, and `40`, and states packet-owns-scope / spec-owns-behaviour.
-32. After sync, `.cursor/commands/add-adapter.md` and `.opencode/commands/add-adapter.md` exist; `.opencode/agents/add-adapter.md` does not.
-33. `.claude/commands/spec-to-ship.md`, `.cursor/skills/spec-to-ship/SKILL.md`, `AGENTS.md`, and `CLAUDE.md` each name `add-adapter`.
+32. After sync, `.opencode/commands/add-adapter.md` exists; `.opencode/agents/add-adapter.md` does not.
+33. `.claude/commands/spec-to-ship.md`, `.claude/skills/spec-to-ship/SKILL.md`, `AGENTS.md`, and `CLAUDE.md` each name `add-adapter`.
 34–40. Removed when the repository went public: the `summon-review-panel` skill, `.harness/review-panel.json`, and `docs/internal/OSS.md` no longer exist.
 41. `engineering-principles` SKILL.md contains `npm run lint` and `no git hooks`, and contains none of `@typescript-eslint/no-explicit-any` is off, `not an ESLint error`, or `does not currently enforce`.

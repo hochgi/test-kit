@@ -17,7 +17,7 @@
     "**/*.config.js",
     "**/*.config.mjs",
     ".v1-backup/",
-    ".cursor/",
+    ".harness/",
     ".claude/",
     "examples/grpc-client/dist/"
   ],

@@ -77,7 +77,7 @@ decides when the trade-off is worth it.
 
 ## Complexity budget (blinker convention)
 
-The structural budget lives in the blinkers under `.cursor/rules/`.
+The structural budget lives in the blinkers under `.harness/blinkers/`.
 `npm run lint` enforces it as a ratchet (existing violations have inline
 disables). There are still **no git hooks**:
 

@@ -14,8 +14,8 @@ match old documentation. Not a semver event.
 **Implementation corpus** means tracked `packages/**/*.ts` excluding
 `**/dist/**`.
 
-**Harness markdown** means tracked files under `.cursor/agents/`,
-`.cursor/skills/`, `.cursor/commands/`, `.claude/agents/`, `.claude/skills/`,
+**Harness markdown** means tracked files under
+`.claude/agents/`, `.claude/skills/`,
 and `.claude/commands/`.
 
 ## Requirements

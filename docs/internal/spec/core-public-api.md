@@ -389,7 +389,7 @@ SHALL NOT be renamed. It is confined to:
 .harness/
 test/ci-gate/, test/docs-truth/, test/harness-scaffold/, test/harness-prose/
 scripts/*agent-skills*
-.claude/, .cursor/, .opencode/
+.claude/, .opencode/
 docs/internal/spec/harness-scaffold.md, docs/internal/spec/harness-prose.md
 docs/internal/archive/**
 ```

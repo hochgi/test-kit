@@ -3,14 +3,16 @@ name: review-changes
 description: >-
   Correctness review of an implemented change — spec conformance, public-API
   consistency, docs-match-code, and regressions on the touched slice. Use as
-  phase 4 of spec-to-ship, or when asked to "review this" for correctness
+  phase 5 of spec-to-ship, or when asked to "review this" for correctness
   against the spec. Read-only.
 ---
 
 # review-changes — correctness review
 
-You are the **reviewer** phase. Input: a green implementation and its spec delta.
-Confirm the change is correct — and catch what the tests cannot.
+You are the **reviewer** phase. You run only after the verifier has exited 0.
+Input: a green implementation, its spec delta, and the verifier's report.
+Confirm the change is correct — and catch what the tests, and the verifier,
+cannot. The verifier listed escapes. You judge them.
 
 You are **read-only**. You find and rank; the orchestrator fixes.
 
@@ -39,10 +41,17 @@ You are **read-only**. You find and rank; the orchestrator fixes.
    A change to a shared seam (`packages/sql/src/driver.ts`) reaches the whole SQL
    family. Did the change consider them, and did the full root suite run?
 
-5. **Regressions.** Enumerate behavioural deltas versus the base branch — "this
+5. **Verification escapes.** For each `eslint-disable`, `@ts-expect-error`, new
+   `any` or cast, and Stryker disable on the patch, and each change to
+   `stryker.config.mjs` or `vitest.mutation.config.ts`: does it name an
+   **invariant** that holds for every input, or a coverage gap ("no test calls
+   this", "the fake is stateless")? Suppressing what a test could cover is a
+   must-fix. Check the named diagnostic would fire without the suppression.
+
+6. **Regressions.** Enumerate behavioural deltas versus the base branch — "this
    used to do X, now it does Y" — **without judging which is correct.** Surface
-   the delta. Do not run tests, typechecks or builds for this dimension. Do not
-   flag pre-existing issues or suggest drive-by improvements.
+   the delta. Do not run mutation or CRAP. Do not flag pre-existing issues or
+   suggest drive-by improvements.
 
 ## Style
 
