@@ -48,7 +48,7 @@ The <subject> SHALL <observable behaviour>.
 
 Nothing here is a new notation: the requirement line is EARS (`SHALL`) and the
 scenario is Gherkin (`WHEN`/`THEN`). Deltas are diff-shaped on purpose — that is
-what lets phase 4 review a spec *change* rather than re-read a whole document.
+what lets phase 5 review a spec *change* rather than re-read a whole document.
 
 Always include `## ADDED Requirements`, `## MODIFIED Requirements`,
 `## REMOVED Requirements`, plus these sections; `n/a` is a legal body for any of

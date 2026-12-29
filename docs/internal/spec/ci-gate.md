@@ -592,8 +592,9 @@ unstaged, and untracked vs that base) and SHALL exclude
   not grep for `/specs/`
 
 ### Requirement: Gate-describing harness prose names the real gates
-Any tracked markdown file under `.cursor/agents/`, `.cursor/skills/`,
-`.cursor/commands/`, `.cursor/rules/`, `.claude/agents/`,
+Any tracked markdown file under `.claude/skills/`,
+`.harness/blinkers/`, `.claude/agents/`, `.claude/commands/`,
+`.opencode/agents/`, `.opencode/commands/`,
 `.claude/skills/`, or `.claude/commands/` that tells an agent how to run
 the repository-wide quality gate SHALL instruct `npm run check` and SHALL
 state that the repository has no git hooks (no husky, no lefthook). It
@@ -602,9 +603,9 @@ SHALL NOT claim that there is no `check` script.
 It SHALL NOT claim that `package-lock.json` or `.prettierrc` remain
 unmapped CI holes.
 
-`.cursor/skills/spec-to-ship/SKILL.md` SHALL state that harness markdown
-under `.cursor/` and `.claude/` is not format-checked or linted by
-`npm run check`. It SHALL state that changes there (`.cursor/**`, `.claude/**`) still
+`.claude/skills/spec-to-ship/SKILL.md` SHALL state that harness markdown
+under `.claude/`, `.opencode/`, and `.harness/` is not format-checked or linted by
+`npm run check`. It SHALL state that changes there (`.claude/**`, `.opencode/**`, `.harness/**`) still
 run the full `check` job in CI, and that that job's `npm test` includes
 the suites that invoke `check-agent-skills`. It SHALL NOT contain the
 phrase `a later packet` about a markdown or frontmatter linter. It
@@ -630,10 +631,10 @@ SHALL NOT instruct inventing a markdown or frontmatter linter.
   `.prettierrc` remain unmapped
 
 #### Scenario: spec-to-ship does not defer a markdown linter as a later packet
-- **WHEN** `.cursor/skills/spec-to-ship/SKILL.md` is read
+- **WHEN** `.claude/skills/spec-to-ship/SKILL.md` is read
 - **THEN** it does not contain `a later packet`, it states that harness
   markdown is not format-checked or linted by `npm run check`, and it
-  states that `.cursor/**` and `.claude/**` still run the workspace-wide
+  states that `.claude/**`, `.opencode/**`, and `.harness/**` still run the workspace-wide
   `check` job whose tests invoke `check-agent-skills`
 
 
@@ -873,7 +874,7 @@ sequenceDiagram
 10. (removed: CircleCI per-package mappings.)
 11. Gate-describing harness markdown, if any, says `npm run check` and that there are no git hooks, and does not claim `package-lock.json` or `.prettierrc` remain unmapped.
 12. The tests for these scenarios run under root `npm test` and are in the root `format:check` glob.
-13. `.cursor/skills/spec-to-ship/SKILL.md` contains no `a later packet` about a markdown linter, states that harness markdown under `.cursor/` and `.claude/` is not format-checked or linted by `npm run check`, and states that those paths still run the workspace-wide `check` job whose `npm test` invokes `check-agent-skills`.
+13. `.claude/skills/spec-to-ship/SKILL.md` contains no `a later packet` about a markdown linter, states that harness markdown under `.claude/`, `.opencode/`, and `.harness/` is not format-checked or linted by `npm run check`, and states that those paths still run the workspace-wide `check` job whose `npm test` invokes `check-agent-skills`.
 14. Root `.eslintrc.json` `rules` has `complexity` error `{ max: 12 }`, `max-depth` error `4`, `max-params` error `5`, `max-lines-per-function` error `{ max: 80, skipBlankLines: true, skipComments: true, IIFEs: true }`.
 15. Root `.eslintrc.json` `rules` has `@typescript-eslint/no-explicit-any` error, `@typescript-eslint/consistent-type-imports` error, and `@typescript-eslint/ban-ts-comment` error with the four directives set to `allow-with-description`.
 16. No `.eslintrc.json` `overrides` entry turns a ratchet rule off/warn or loosens its max.

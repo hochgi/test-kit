@@ -10,13 +10,13 @@ Inventory of trees this tool loads:
 
 - `.claude/agents` — phase agents: spec-author, test-author, coder, reviewer, verifier
 - `.claude/commands` — `spec-to-ship`, `add-adapter`
-- `.claude/skills` — skill mirrors for Claude Code
+- `.claude/skills` — skills (canonical; OpenCode reads this directory in place)
 
 ## Canonical sources
 
 | Kind | Canonical path |
 | --- | --- |
-| skills | `.cursor/skills` |
+| skills | `.claude/skills` |
 | agents | `.claude/agents` |
 | commands | `.claude/commands` |
 | per-phase model targeting | `.harness/models.json` |

@@ -1,81 +1,78 @@
 {
   "//": [
-    "SINGLE SOURCE OF TRUTH for per-phase model targeting across every coding tool.",
+    "SINGLE SOURCE OF TRUTH for per-phase model targeting across Claude Code and OpenCode.",
     "Nothing else in this repo may name a model; scripts/check-agent-skills.sh fails on drift.",
     "",
-    "`claude` and `cursor` name REAL VENDOR TIERS on purpose. Both tools bill against the",
-    "developer's seat rather than through a metered API, so these phases should use the capacity the",
-    "subscription already includes — it costs nothing marginal. Aliasing them would route",
-    "paid-for capacity to a metered endpoint, which is strictly worse.",
+    "`claude` names a REAL VENDOR ALIAS on purpose (`opus`, `sonnet`, `haiku`). Claude Code",
+    "bills against the developer's seat, and the alias resolves to the current version of that",
+    "family. Do not pin a dated model id. `claude_effort` is the per-phase effort",
+    "(`low`, `medium`, `high`, `xhigh`, `max`) written into the agent's frontmatter.",
     "",
-    "Concretely, a Cursor seat is TWO pools and they are not equal: first-party (grok /",
-    "composer) is generous; third-party (including Anthropic-through-Cursor) is small, and",
-    "overflow runs one way only. So the `cursor` column names a first-party Cursor model,",
-    "not whatever the `claude` column happens to hold. If Cursor is where you run Anthropic",
-    "models, stop — move that work to Claude Code, or switch the Cursor model to grok.",
-    "The two columns are chosen PER TOOL and deliberately NOT derived from one another:",
-    "keying Cursor off the Claude tier means a Claude-side bump silently retargets Cursor.",
+    "`opencode` holds an OpenCode provider/model id (`<provider>/<model>`). Thinking phases",
+    "use xAI Grok through a SuperGrok login (`/connect` in OpenCode, then `opencode models xai`).",
+    "The verifier does not: it is a reporter, so it runs on the free router. `opencode_variant`",
+    "is that phase's reasoning variant, a separate frontmatter field. Omit it (JSON null) when",
+    "the model has no variants. Never write `xai/grok-4.7#xhigh` — OpenCode looks that up as",
+    "one catalog key and fails.",
     "",
-    "`opencode` holds OpenCode provider/model ids (`<provider>/<model>`): xAI Grok through a",
-    "SuperGrok login (`/connect` in OpenCode, then `opencode models xai` to see what the login",
-    "exposes). It is the fall-through when a Claude or Cursor seat runs dry — same repo, same",
-    "harness, same five phases, no tool-hop and no lost context. `opencode_variant` is the",
-    "reasoning variant every OpenCode agent runs at. OpenCode reads it as a SEPARATE `variant`",
-    "field; never write `xai/grok-4.7#xhigh`, which OpenCode looks up as one catalog key and fails.",
-    "",
-    "A phase MAY deliberately pin a different tier from its siblings — see test-author below.",
-    "The manifest exists so that such a choice is STATED and reviewable, not so that every",
-    "phase matches. A uniform column is not the goal; an explained column is. That is",
-    "ENFORCED: check-agent-skills fails when a `claude` or `cursor` value differs from what",
-    "the other phases use and no rationale[\"<agent>.<column>\"] explains it. A rationale that",
-    "no longer describes a live deviation fails too. The `opencode` column is exempt:",
-    "per-phase role aliases differing IS its intended shape.",
+    "A phase MAY pin a different Claude tier from its siblings. That is ENFORCED:",
+    "check-agent-skills fails when a `claude` value differs from the column majority and no",
+    "rationale[\"<agent>.claude\"] explains it. A rationale that no longer describes a live",
+    "deviation fails too. The `opencode` column is exempt: per-phase model ids differing IS",
+    "its intended shape. Ties in the Claude column resolve to the earliest phase.",
     "",
     "`readonly` says the agent MUST NOT EDIT FILES — nothing more. Phases 4 and 5 still run",
-    "commands (Vitest, npm run check). OpenCode frontmatter denies edit and leaves bash.",
-    "Every `readonly` value must be a JSON boolean — a string like \"false\" used to coerce",
-    "to WRITABLE on one tool and read as false on another."
+    "commands. OpenCode frontmatter denies edit and leaves bash. Every `readonly` value must",
+    "be a JSON boolean — a string like \"false\" used to coerce to WRITABLE on one tool and",
+    "read as false on another."
   ],
   "rationale": {
-    "test-author.claude": "Deliberately claude-opus-4-8, NOT the current opus. Opus 4.8 translates a SPEC into tests with tighter scope discipline: it covers the stated scenarios without inventing adjacent ones. Newer tiers enlarge test scope unprompted, and an over-broad test suite is itself a slop generator — phase 3 then implements behaviour nobody specified. Do not 'upgrade' this to follow the other four phases without re-measuring scope creep."
+    "test-author.claude": "Sonnet, not Opus. Translating a spec into tests is scoped work. The reviewer, running last on Opus at xhigh, catches invented scenarios. Do not pin an old Opus id to buy scope discipline.",
+    "coder.claude": "Sonnet, not Opus. The spec and the red suite are the authority, and the reviewer is the strong check. Opus on the coder spends the seat on the phase whose job is the smallest change that turns a named test green.",
+    "verifier.claude": "Haiku, not Opus. The verifier reports exit codes and verbatim output. It does not judge a suppression, a survivor, or a zero-mutant run. A strong model in that seat leans toward calling a failure acceptable."
   },
   "orchestrator": {
-    "opencode": "xai/grok-4.7"
+    "opencode": "xai/grok-4.7",
+    "opencode_variant": "xhigh"
   },
-  "opencode_variant": "xhigh",
   "agents": {
     "spec-author": {
       "claude": "opus",
-      "cursor": "cursor-grok-4.7-xhigh",
+      "claude_effort": "high",
       "opencode": "xai/grok-4.7",
+      "opencode_variant": "high",
       "readonly": false,
       "phase": 1
     },
     "test-author": {
-      "claude": "claude-opus-4-8",
-      "cursor": "cursor-grok-4.7-xhigh",
+      "claude": "sonnet",
+      "claude_effort": "high",
       "opencode": "xai/grok-4.7",
+      "opencode_variant": "high",
       "readonly": false,
       "phase": 2
     },
     "coder": {
-      "claude": "opus",
-      "cursor": "cursor-grok-4.7-xhigh",
+      "claude": "sonnet",
+      "claude_effort": "high",
       "opencode": "xai/grok-4.7",
+      "opencode_variant": "high",
       "readonly": false,
       "phase": 3
     },
-    "reviewer": {
-      "claude": "opus",
-      "cursor": "cursor-grok-4.7-xhigh",
-      "opencode": "xai/grok-4.7",
+    "verifier": {
+      "claude": "haiku",
+      "claude_effort": "low",
+      "opencode": "openrouter/openrouter/free",
+      "opencode_variant": null,
       "readonly": true,
       "phase": 4
     },
-    "verifier": {
+    "reviewer": {
       "claude": "opus",
-      "cursor": "cursor-grok-4.7-xhigh",
+      "claude_effort": "xhigh",
       "opencode": "xai/grok-4.7",
+      "opencode_variant": "xhigh",
       "readonly": true,
       "phase": 5
     }

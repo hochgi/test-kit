@@ -6,21 +6,17 @@
 # Keeping the generation logic here — in ONE place — guarantees the sync and the
 # check produce byte-identical output, so drift detection is meaningful.
 
-# Canonical source directories (per artifact type) and their generated mirrors.
-# skills:   .cursor/skills  -> .claude/skills   (identical SKILL.md, rsync)
-#           OpenCode is NOT a third copy: `.opencode/opencode.json` sets
-#           skills.paths -> ["./.cursor/skills"], so it reads the canonical dir in
-#           place. One fewer mirror that can drift.
-# agents:   .claude/agents  -> .cursor/agents + .opencode/agents (frontmatter translated)
-# commands: .claude/commands-> .cursor/commands (copied) + .opencode/commands (OpenCode-worded)
-SKILLS_CURSOR_DIR=".cursor/skills"
+# Canonical source directories and the one generated mirror.
+# skills:   .claude/skills is canonical. OpenCode is not a second copy:
+#           `.opencode/opencode.json` sets skills.paths -> ["./.claude/skills"].
+# agents:   .claude/agents  -> .opencode/agents (frontmatter translated)
+# commands: .claude/commands -> .opencode/commands (OpenCode-worded)
 SKILLS_CLAUDE_DIR=".claude/skills"
 AGENTS_CLAUDE_DIR=".claude/agents"
-AGENTS_CURSOR_DIR=".cursor/agents"
 AGENTS_OPENCODE_DIR=".opencode/agents"
 COMMANDS_CLAUDE_DIR=".claude/commands"
-COMMANDS_CURSOR_DIR=".cursor/commands"
 COMMANDS_OPENCODE_DIR=".opencode/commands"
+SKILLS_OPENCODE_PATH="./.claude/skills"
 
 # ---------------------------------------------------------------------------
 # Model targeting is data, not code. `.harness/models.json` is the ONE place a
@@ -73,13 +69,22 @@ harness_field() {
   ' "$1" "$2"
 }
 
-# The one OpenCode reasoning variant (e.g. `xhigh`) that every generated
-# OpenCode agent and the OpenCode config carry. OpenCode reads it as a separate
-# `variant` field; folding it into the model id (`xai/grok-4.7#xhigh`) makes
-# OpenCode look the whole string up as one catalog key and fail.
-opencode_variant() {
-  node -e 'process.stdout.write(String(require(process.env.HARNESS_MANIFEST).opencode_variant))'
+# Per-agent OpenCode reasoning variant. JSON null prints nothing and exits 0:
+# the translator then omits the `variant` field. A missing key is an error.
+# Folding the variant into the model id (`xai/grok-4.7#xhigh`) makes OpenCode
+# look the whole string up as one catalog key and fail.
+agent_opencode_variant() {
+  node -e '
+    const m = require(process.env.HARNESS_MANIFEST);
+    const a = m.agents[process.argv[1]];
+    if (!a || !Object.prototype.hasOwnProperty.call(a, "opencode_variant")) process.exit(1);
+    if (a.opencode_variant === null) process.exit(0);
+    process.stdout.write(String(a.opencode_variant));
+  ' "$1"
 }
+
+# Claude effort for <agent> (`low` | `medium` | `high` | `xhigh` | `max`).
+agent_effort() { harness_field "$1" claude_effort; }
 
 # Reject a manifest that cannot generate correct mirrors, BEFORE anything is
 # written. Two classes of bug this closes:
@@ -120,9 +125,10 @@ harness_validate() {
       "spec-author": 1,
       "test-author": 2,
       coder: 3,
-      reviewer: 4,
-      verifier: 5,
+      verifier: 4,
+      reviewer: 5,
     };
+    const efforts = new Set(["low", "medium", "high", "xhigh", "max"]);
     const requiredNames = Object.keys(requiredPhases);
 
     if (!m.agents || typeof m.agents !== "object" || Array.isArray(m.agents)) {
@@ -133,8 +139,8 @@ harness_validate() {
     } else if (!isProviderModel(m.orchestrator.opencode)) {
       errs.push(`orchestrator.opencode must be a <provider>/<model> id, got "${m.orchestrator.opencode}"`);
     }
-    if (!isStr(m.opencode_variant)) {
-      errs.push("`opencode_variant` must be a non-empty string without newlines (an OpenCode reasoning variant such as xhigh)");
+    if (!m.orchestrator || !isStr(m.orchestrator.opencode_variant)) {
+      errs.push("`orchestrator.opencode_variant` must be a non-empty string without newlines");
     }
     const rationale = m.rationale ?? {};
     if (typeof rationale !== "object" || Array.isArray(rationale)) {
@@ -150,11 +156,21 @@ harness_validate() {
     }
     const phases = new Set();
     for (const [name, a] of entries) {
-      for (const col of ["claude", "cursor", "opencode"]) {
+      for (const col of ["claude", "opencode"]) {
         if (!isStr(a[col])) errs.push(`agents.${name}.${col} must be a non-empty string without newlines`);
       }
       if (isStr(a.opencode) && !isProviderModel(a.opencode)) {
         errs.push(`agents.${name}.opencode must be a <provider>/<model> id, got "${a.opencode}"`);
+      }
+      if (!Object.prototype.hasOwnProperty.call(a, "opencode_variant")) {
+        errs.push(`agents.${name}.opencode_variant is required (use null when the model has no variants)`);
+      } else if (a.opencode_variant !== null && !isStr(a.opencode_variant)) {
+        errs.push(`agents.${name}.opencode_variant must be a non-empty string or null, got ${JSON.stringify(a.opencode_variant)}`);
+      } else if (typeof a.opencode_variant === "string" && a.opencode_variant.includes("#")) {
+        errs.push(`agents.${name}.opencode_variant must not contain #; it is a separate field, got "${a.opencode_variant}"`);
+      }
+      if (!isStr(a.claude_effort) || !efforts.has(a.claude_effort)) {
+        errs.push(`agents.${name}.claude_effort must be one of low, medium, high, xhigh, max, got ${JSON.stringify(a.claude_effort)}`);
       }
       if (typeof a.readonly !== "boolean") {
         errs.push(`agents.${name}.readonly must be a JSON boolean (true/false), got ${JSON.stringify(a.readonly)}`);
@@ -180,7 +196,7 @@ harness_validate() {
     // the answer never depends on key order in the file.
     const ordered = entries.slice().sort((x, y) => (x[1].phase ?? 99) - (y[1].phase ?? 99));
     const wanted = new Set();
-    for (const col of ["claude", "cursor"]) {
+    for (const col of ["claude"]) {
       const tally = new Map();
       for (const [, a] of ordered) {
         if (isStr(a[col])) tally.set(a[col], (tally.get(a[col]) ?? 0) + 1);
@@ -216,11 +232,11 @@ harness_validate() {
 }
 
 # `.opencode/opencode.json` is hand-written (OpenCode has no generator here), so
-# nothing tied its three model fields to the manifest: bumping a manifest alias
-# left the OpenCode default/primary/build agents pointing at the old one and the
+# nothing tied its model fields to the manifest: bumping a manifest alias left
+# the OpenCode default/primary/build agents pointing at the old one and the
 # drift check passed, because it only ever compared generated dirs. Assert the
 # mapping instead. `skills.paths` is checked in the same pass — it is what makes
-# OpenCode read `.cursor/skills` in place rather than becoming a third mirror
+# OpenCode read `.claude/skills` in place rather than becoming a second copy
 # that can drift.
 assert_opencode_config() {
   local conf="$1"
@@ -234,14 +250,15 @@ assert_opencode_config() {
       if (got !== expected) errs.push(`${label} is ${JSON.stringify(got)}, manifest says ${JSON.stringify(expected)}`);
     };
     const coder = m.agents?.coder?.opencode;
+    const coderVariant = m.agents?.coder?.opencode_variant;
     want("model", conf.model, coder);
     want("agent.build.model", conf.agent?.build?.model, coder);
     want("agent[\"spec-to-ship\"].model", conf.agent?.["spec-to-ship"]?.model, m.orchestrator?.opencode);
-    want("agent.build.variant", conf.agent?.build?.variant, m.opencode_variant);
-    want("agent[\"spec-to-ship\"].variant", conf.agent?.["spec-to-ship"]?.variant, m.opencode_variant);
+    want("agent.build.variant", conf.agent?.build?.variant, coderVariant);
+    want("agent[\"spec-to-ship\"].variant", conf.agent?.["spec-to-ship"]?.variant, m.orchestrator?.opencode_variant);
     const paths = conf.skills?.paths;
-    if (!Array.isArray(paths) || paths.length !== 1 || paths[0] !== "./.cursor/skills") {
-      errs.push(`skills.paths must be ["./.cursor/skills"] so OpenCode reads the canonical skills dir in place, got ${JSON.stringify(paths)}`);
+    if (!Array.isArray(paths) || paths.length !== 1 || paths[0] !== "./.claude/skills") {
+      errs.push(`skills.paths must be ["./.claude/skills"] so OpenCode reads the canonical skills dir in place, got ${JSON.stringify(paths)}`);
     }
     if (errs.length) {
       process.stderr.write(`${process.env.OPENCODE_CONF} disagrees with ${process.env.HARNESS_MANIFEST}:\n`);
@@ -361,123 +378,16 @@ assert_claude_models() {
       echo "drift: $f pins model '$got' but $HARNESS_MANIFEST says '$want'" >&2
       rc=1
     fi
+    want="$(agent_effort "$base")" || {
+      echo "drift: $f has no claude_effort in $HARNESS_MANIFEST" >&2; rc=1; continue
+    }
+    got="$(awk '/^---$/ { n++; next } n == 1 && /^effort:/ { sub(/^effort:[[:space:]]*/, ""); print; exit }' "$f")"
+    if [ "$got" != "$want" ]; then
+      echo "drift: $f pins effort '$got' but $HARNESS_MANIFEST says '$want'" >&2
+      rc=1
+    fi
   done
   return $rc
-}
-
-# Translate a canonical Claude subagent (.claude/agents/<name>.md) into Cursor's
-# subagent schema and print it to stdout. Cursor frontmatter fields:
-#   name, description, model (inherit|<id>), readonly (bool), is_background (bool)
-# The `tools` field is dropped (not part of Cursor's schema). The model comes from the
-# `cursor` column of `.harness/models.json`: each tool runs the models it ships with, so
-# Claude Code takes the `claude` column and Cursor takes the `cursor` column. Neither is
-# derived from the other — the Claude tier is deliberately NOT translated —
-# keying off it would silently retarget Cursor whenever a Claude tier changed, and the
-# two choices answer to different vendors. `inherit` is no longer emitted: it would
-# hand the phase whatever model the user happens to be driving Cursor with, which is
-# the one thing a pipeline with per-phase model intent should not do.
-# is_background -> false (agents participate in the gated pipeline).
-# The body after the frontmatter is emitted byte-for-byte unchanged.
-translate_agent() {
-  local src="$1" readonly="$2" model="$3"
-  awk -v readonly="$readonly" -v model="$model" '
-    BEGIN { fm = 0 }
-    NR == 1 && $0 == "---" { fm = 1; print "---"; next }
-    fm == 1 && $0 == "---" {
-      print "name: " name
-      print "description: " desc
-      print "model: " model
-      print "readonly: " readonly
-      print "is_background: false"
-      print "---"
-      fm = 0
-      next
-    }
-    fm == 1 {
-      if ($0 ~ /^name:/)        { name = substr($0, index($0, ":") + 2); next }
-      if ($0 ~ /^description:/) { desc = substr($0, index($0, ":") + 2); next }
-      next  # drop tools, the Claude model tier, and any other frontmatter key
-    }
-    { print }
-  ' "$src"
-}
-
-# Generate the Cursor agents mirror at $1 from the canonical Claude agents dir.
-# Deletes any stale files first so the mirror matches the source exactly.
-generate_cursor_agents() {
-  stage_into "$1" emit_cursor_agents "$2"
-}
-
-emit_cursor_agents() {
-  local out_dir="$1" src_dir="$2" f base ro model
-  for f in "$src_dir"/*.md; do
-    [ -e "$f" ] || continue
-    assert_regular_source "$f" || return 1
-    base="$(basename "$f" .md)"
-    ro="$(agent_readonly "$base")" || return 1
-    model="$(agent_model "$base" cursor)" || return 1
-    translate_agent "$f" "$ro" "$model" > "$out_dir/$base.md" || return 1
-  done
-}
-
-# Translate a canonical Claude command into Cursor wording. Frontmatter is
-# already description + argument-hint, which Cursor accepts, so only the body
-# changes:
-#   * "via the **Agent** tool" is Claude-specific naming — Cursor launches
-#     subagents directly, so the phrase is dropped rather than mistranslated.
-#   * Cursor does not always surface repo-local custom agents in the launcher.
-#     The generalPurpose fallback is appended to the model-selection paragraph so
-#     a phase still runs with the right instructions when the named agent is
-#     missing. Copying the Claude file verbatim silently loses this.
-#
-# The fallback is appended to the END of the `**Model selection.**` paragraph,
-# located structurally. Two earlier versions keyed off a model literal instead —
-# first a hardcoded Cursor model id, then the manifest's `spec-author`
-# tier — and both were wrong for the same underlying reason: the command should
-# not be naming a model in the first place. `.harness/models.json` says nothing
-# else in this repo may, and a single tier quoted in shared prose also misstates
-# every phase whose own column differs. So the command now defers to frontmatter,
-# there is no literal left to drift, and this translation just has to find the
-# paragraph. The END guard keeps a reworded paragraph loud rather than silent.
-translate_cursor_command() {
-  local src="$1"
-  awk '
-    /^\*\*Model selection\.\*\*/ { in_para = 1; has_para = 1 }
-    in_para && /^$/ {
-      print "Prefer the named agent if the tool lists it; otherwise `generalPurpose`"
-      print "instructed to follow `.cursor/agents/<name>.md` and the phase skill."
-      print ""
-      in_para = 0
-      hit = 1
-      next
-    }
-    {
-      gsub(/ via the \*\*Agent\*\* tool/, "")
-      print
-    }
-    END {
-      if (has_para && !hit) {
-        print "translate_cursor_command: found a **Model selection.** paragraph but no end to it," > "/dev/stderr"
-        print "  so the generalPurpose fallback would be dropped silently." > "/dev/stderr"
-        exit 3
-      }
-    }
-  ' "$src"
-}
-
-# Generate the Cursor commands mirror at $1 from the canonical Claude commands dir.
-generate_cursor_commands() {
-  stage_into "$1" emit_cursor_commands "$2"
-}
-
-emit_cursor_commands() {
-  local out_dir="$1" src_dir="$2" f base
-  for f in "$src_dir"/*.md; do
-    [ -e "$f" ] || continue
-    assert_regular_source "$f" || return 1
-    base="$(basename "$f")"
-    translate_cursor_command "$f" > "$out_dir/$base" || return 1
-  done
 }
 
 # Translate a canonical Claude subagent into OpenCode's agent markdown schema.
@@ -492,7 +402,7 @@ translate_opencode_agent() {
       print "description: " desc
       print "mode: subagent"
       print "model: " model
-      print "variant: " variant
+      if (variant != "") print "variant: " variant
       if (readonly == "true") {
         print "permission:"
         print "  edit: deny"
@@ -516,13 +426,13 @@ generate_opencode_agents() {
 
 emit_opencode_agents() {
   local out_dir="$1" src_dir="$2" f base ro model variant
-  variant="$(opencode_variant)" || return 1
   for f in "$src_dir"/*.md; do
     [ -e "$f" ] || continue
     assert_regular_source "$f" || return 1
     base="$(basename "$f" .md)"
     ro="$(agent_readonly "$base")" || return 1
     model="$(agent_model "$base" opencode)" || return 1
+    variant="$(agent_opencode_variant "$base")" || return 1
     translate_opencode_agent "$f" "$base" "$model" "$ro" "$variant" > "$out_dir/$base.md" || return 1
   done
 }

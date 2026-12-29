@@ -1,6 +1,6 @@
 # Agent entrypoint
 
-Tool-agnostic instructions for Cursor, Claude Code, and OpenCode. Canonical terms live in `CONTEXT.md`. Per-phase model targeting lives in `.harness/models.json`.
+Tool-agnostic instructions for Claude Code and OpenCode. Canonical terms live in `CONTEXT.md`. Per-phase model targeting lives in `.harness/models.json`.
 
 ## What this repo is
 
@@ -11,9 +11,8 @@ This repository is the `@hochgi/test-kit` npm workspace of published packages: p
 - `packages/` — published library packages
 - `examples/` — example apps that consume the packages
 - `docs/` — concepts, API, architecture, internal spec
-- `.cursor/` — Cursor agents, skills, and blinkers
-- `.claude/` — Claude Code agents, commands, and skill mirrors
-- `.opencode/` — OpenCode agent and command mirrors
+- `.claude/` — Claude Code agents, commands, and skills (canonical)
+- `.opencode/` — OpenCode agent and command mirrors; skills are read from `.claude/skills`
 - `.harness/` — agent-pipeline manifest (models, sync)
 
 ## Commands
@@ -26,7 +25,7 @@ There is no single substitute for `npm run check` when shipping.
 
 ## Blinkers
 
-Files under `.cursor/rules/` are blinkers. Call them blinkers, not rules — the published API already owns Rule. Read them before editing `packages/*/src`.
+Files under `.harness/blinkers/` are blinkers. Call them blinkers, not rules — the published API already owns Rule. Read them before editing `packages/*/src`.
 
 ## Testing
 

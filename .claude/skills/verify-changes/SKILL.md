@@ -1,17 +1,20 @@
 ---
 name: verify-changes
 description: >-
-  Independent re-run of the full gate, an audit of every suppression added on the
-  patch, a regression sweep, and the mutation/CRAP coverage-quality scripts.
-  Use as phase 5 of spec-to-ship. Read-only on production code — kicks findings
-  back rather than fixing them.
+  Mechanical re-run of the full gate, CRAP, and mutation on the patch. Reports
+  exit codes and lists verification escapes verbatim. Does not judge them.
+  Use as phase 4 of spec-to-ship. Read-only — kicks failures back, never fixes
+  them.
 ---
 
-# verify-changes — does green mean anything?
+# verify-changes — did the commands exit 0?
 
-You are the **verifier** phase, and you are **read-only on production code**. You
-exist because an agent that both writes a suppression and judges it is not a
-check — it is a self-assessment.
+You are the **verifier** phase, and you are **read-only**. You exist because an
+agent that both writes a suppression and judges it is not a check.
+
+**You are a gate, not a judge.** You do not decide that a failure is acceptable,
+a mutant equivalent, or a suppression justified. The reviewer does that, after
+you pass.
 
 ## 1. Re-run the whole gate, independently
 
@@ -22,76 +25,45 @@ npm run check   # = format:check && lint && typecheck && build && test
 ```
 
 **A skipped run is not a clean run.** If you did not run it, do not report it.
-GitHub Actions (`.github/workflows/ci.yml`) runs the same `npm run check` on
-every pull request, whatever paths it touches. That is a backstop after the push,
-not a substitute for running it here. There are **no git hooks**. You are
-still the gate for every local run.
+There are **no git hooks**. You are still the gate for every local run.
 
 ## 2. Run the coverage-quality scripts
 
 After `npm run check`, run the incremental mutation and CRAP scripts:
 
 ```bash
-npm run test:mutation:changed
 npm run crap:changed
+npm run test:mutation:changed
 ```
 
 A zero-mutant Stryker success is a defect — including a mutate glob that
-matched no source. Read `mutation-testing` for `vitest.mutation.config.ts`,
-the `dist/` vs `src` split, and the #6192 / #6183 hand-checks. Hand-apply
-survivors before treating them as missing tests. These scripts are **not**
-a step of `npm run check`.
+matched no source. Report it as a failure and kick it to the orchestrator. Do
+not diagnose it and do not hand-apply survivors. Read `mutation-testing` for
+what the scripts print. These scripts are **not** a step of `npm run check`.
 
-## 3. Audit every suppression added on the patch
+## 3. List every escape on the patch — without judging it
 
-You are read-only. **Do not remove suppressions from the working tree.** For each
-`eslint-disable`, `@ts-expect-error`, and each new `any`:
-
-1. Read the justification. Does it name an **invariant** that makes the
-   suppression safe, or does it describe a **coverage gap**? "No test calls this",
-   "the fake is stateless", "that value is always 0" are coverage gaps wearing an
-   equivalence costume.
-2. Check the **named diagnostic**. A valid `@ts-expect-error` must name a
-   compiler error that would fire without it; that expected failure is not a
-   defect. An unused disable, an unnamed `any`, or a comment that would silence
-   an unrelated error is a defect.
-3. Kick unused disables and coverage-gap justifications back to test-author
-   (missing test) or coder (defect). Do not treat "tsc fails if this comment is
-   removed" as proof the suppression is illegitimate.
-
-A patch that is green only because it suppressed the thing that would have gone
-red is not green.
-
-## 4. Regression sweep
-
-Enumerate behavioural deltas versus the base branch, **including in packages the
-patch did not intend to touch**. A change in `packages/core` reaches all twelve
-dependants; a change to `packages/sql/src/driver.ts` reaches the whole SQL family.
-Surface the delta without judging which side is correct.
-
-## 5. Confirm the docs moved with the code
-
-A changed public surface with an unchanged README or `docs/api-surface.md` is a
-defect, not a follow-up. Published docs were reconciled with
-`packages/*/src` after that exact failure mode.
+You are read-only. **Do not remove suppressions from the working tree.** Paste,
+verbatim, every `eslint-disable`, `@ts-expect-error`, new `any`, cast, and
+`// Stryker disable` added on the patch, and the names of any changed
+`stryker.config.mjs` or `vitest.mutation.config.ts`. Do not say whether one is
+legitimate.
 
 ## Kick-back map
 
-| Finding | Next agent |
-|---|---|
-| Spec requirement or scenario missing or wrong | spec-author |
-| Behaviour untested | test-author |
-| Wrong behaviour, or a budget breach needing extraction | coder |
+| Failure | Next |
+| --- | --- |
+| A surviving mutant | test-author (hand-apply, then kill or suppress) |
+| `check` or CRAP | coder |
+| A zero-mutant run, or a script that crashes | the orchestrator |
 
 ## Handoff
 
 **No approval gate.** You never fix what you find — you kick it back. Report:
 
-- the gate output you actually produced, command by command;
-- the `test:mutation:changed` and `crap:changed` output, including mutant
-  counts (a 0-mutant report is a defect);
-- every suppression you audited, with its justification, named diagnostic, and
-  verdict;
-- the regression deltas.
+- the exit code and summary lines of each command you actually ran;
+- the mutant counts (a 0-mutant report is a defect);
+- the escapes listed above, verbatim.
 
-You do not push and you do not open a PR.
+The verdict is **pass** only when every command exited 0 and the mutant count
+is not zero. You do not push and you do not open a PR.

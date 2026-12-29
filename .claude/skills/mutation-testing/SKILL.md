@@ -2,15 +2,17 @@
 name: mutation-testing
 description: >-
   How to run this repository's mutation testing (Stryker) and CRAP
-  gates. Use in phase 5 (verify-changes) after npm run check, or when
+  gates. Use in phase 4 (verify-changes) after npm run check, or when
   asking whether green means anything.
 ---
 
 # Mutation testing — Stryker how-to
 
-This repository scores coverage quality with Stryker and CRAP. Phase 5
-runs the incremental scripts after `npm run check`. Coder and reviewer
-do not run these gates.
+This repository scores coverage quality with Stryker and CRAP. Phase 4
+runs the incremental scripts after `npm run check` and reports the output.
+It does not hand-apply survivors and it does not decide a mutant is
+equivalent. Coder and reviewer do not run these gates. On a survivor
+kick-back, the test-author hand-applies before treating it as a missing test.
 
 ## Commands
 

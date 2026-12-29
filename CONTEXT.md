@@ -56,7 +56,7 @@ _Avoid_: fake database; stub implementation; in-memory server; driver; fixture s
 
 Pre-programmed behavior for future matching calls. `once()` applies to the next matching call only; `always()` applies to all future matching calls. Rules are optional; tests can also settle calls by hand.
 
-_Avoid_: Design Rules (the numbered list in `docs/concepts.md`); blinker files under `.cursor/rules/`; expectation; stub program; fixture recipe.
+_Avoid_: Design Rules (the numbered list in `docs/concepts.md`); blinker files under `.harness/blinkers/`; expectation; stub program; fixture recipe.
 
 ## Settlement
 
@@ -90,9 +90,9 @@ _Avoid_: Rig; lifecycle owner; createRig; test-kit factory; probe owner.
 
 ## Blinker
 
-A file under `.cursor/rules/`. These files are blinker conventions for agents, not the published Rule API.
+A file under `.harness/blinkers/`. These files are blinker conventions for agents, not the published Rule API.
 
-_Avoid_: calling `.cursor/rules/` files "rules"; Cursor rules; ESLint rules as the name of those files.
+_Avoid_: calling `.harness/blinkers/` files "rules"; Cursor rules; ESLint rules as the name of those files.
 
 ## Packet
 

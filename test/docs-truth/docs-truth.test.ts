@@ -7,12 +7,12 @@ import { describe, expect, it } from 'vitest';
 const repoRoot = path.join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
 
 const harnessMarkdownDirs = [
-    '.cursor/agents',
-    '.cursor/skills',
-    '.cursor/commands',
     '.claude/agents',
     '.claude/skills',
     '.claude/commands',
+    '.opencode/agents',
+    '.opencode/commands',
+    '.harness/blinkers',
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

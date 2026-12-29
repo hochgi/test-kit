@@ -124,7 +124,7 @@ const globbedBlinkers = [
 
 const droppedBlinkers = ['component-testing.mdc', '10-http-boundaries.mdc'] as const;
 
-const blinkerProseDirs = ['.cursor/agents', '.claude/agents', '.cursor/skills', '.claude/skills'] as const;
+const blinkerProseDirs = ['.claude/agents', '.claude/skills', '.opencode/agents'] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -303,7 +303,7 @@ function trackedMarkdownUnder(dirs: readonly string[]): string[] {
 
 const commonMarkFenceIndents = [1, 2, 3] as const;
 
-const componentTestingSkill = '.cursor/skills/component-testing/SKILL.md';
+const componentTestingSkill = '.claude/skills/component-testing/SKILL.md';
 
 function matchingCloseParenIndex(source: string, openParenIndex: number): number {
     let depth = 0;
@@ -469,14 +469,15 @@ describe('Canonical add-adapter command exists', () => {
 });
 
 describe('Generated agent mirrors carry readonly from the manifest', () => {
-    it('Cursor readonly flags match the manifest', () => {
+    it('OpenCode edit permission matches the manifest', () => {
         const flags = agentOrder.map((name) => {
-            const relative = `.cursor/agents/${name}.md`;
-            const parsed = parseYamlBoolean(frontmatterScalar(yamlFrontmatter(readExisting(relative)), 'readonly'));
-            expect(parsed, `${relative} readonly must be a YAML boolean`).toBeTypeOf('boolean');
-            return parsed;
+            const relative = `.opencode/agents/${name}.md`;
+            const frontmatter = yamlFrontmatter(readExisting(relative));
+            return frontmatter.includes('edit: deny');
         });
-        expect(flags, 'readonly must be false, false, false, true, true in phase order').toEqual([...expectedReadonly]);
+        expect(flags, 'edit: deny must be absent, absent, absent, present, present in agent order').toEqual([
+            ...expectedReadonly,
+        ]);
     });
 
     it('OpenCode reviewer and verifier deny edit', () => {
@@ -504,10 +505,7 @@ describe('Generated agent mirrors carry readonly from the manifest', () => {
 });
 
 describe('Generated command mirrors include add-adapter', () => {
-    it('Cursor and OpenCode command mirrors include add-adapter', () => {
-        expect(markdownNames('.cursor/commands'), '.cursor/commands must contain add-adapter.md').toContain(
-            'add-adapter.md',
-        );
+    it('OpenCode command mirror includes add-adapter', () => {
         expect(markdownNames('.opencode/commands'), '.opencode/commands must contain add-adapter.md').toContain(
             'add-adapter.md',
         );
@@ -527,24 +525,24 @@ describe('spec-to-ship names add-adapter as the adapter packet-shaping step', ()
     });
 
     it('spec-to-ship skill names add-adapter', () => {
-        const content = readExisting('.cursor/skills/spec-to-ship/SKILL.md');
-        expect(content.includes('add-adapter'), '.cursor/skills/spec-to-ship/SKILL.md must contain add-adapter').toBe(
+        const content = readExisting('.claude/skills/spec-to-ship/SKILL.md');
+        expect(content.includes('add-adapter'), '.claude/skills/spec-to-ship/SKILL.md must contain add-adapter').toBe(
             true,
         );
     });
 });
 
-describe('Support skills exist under the Cursor canonical tree', () => {
+describe('Support skills exist under the Claude canonical tree', () => {
     it('seven support skills are present', () => {
         for (const name of supportSkills) {
-            const relative = `.cursor/skills/${name}/SKILL.md`;
+            const relative = `.claude/skills/${name}/SKILL.md`;
             expect(existsSync(path.join(repoRoot, relative)), `${relative} must exist`).toBe(true);
         }
     });
 
     it('six phase skills are present', () => {
         for (const name of phaseSkills) {
-            const relative = `.cursor/skills/${name}/SKILL.md`;
+            const relative = `.claude/skills/${name}/SKILL.md`;
             expect(existsSync(path.join(repoRoot, relative)), `${relative} must exist`).toBe(true);
         }
     });
@@ -552,15 +550,15 @@ describe('Support skills exist under the Cursor canonical tree', () => {
     it('service-shaped donor skills are absent', () => {
         for (const name of donorSkillDirectories) {
             expect(
-                existsSync(path.join(repoRoot, '.cursor/skills', name)),
-                `.cursor/skills/${name} must not exist`,
+                existsSync(path.join(repoRoot, '.claude/skills', name)),
+                `.claude/skills/${name} must not exist`,
             ).toBe(false);
         }
     });
 
     it('ported support skills do not name donor service machinery', () => {
         for (const name of portedSupportSkills) {
-            const relative = `.cursor/skills/${name}/SKILL.md`;
+            const relative = `.claude/skills/${name}/SKILL.md`;
             const content = readExisting(relative);
             for (const token of donorMachinery) {
                 expect(content.includes(token), `${relative} must not contain ${token}`).toBe(false);
@@ -570,13 +568,13 @@ describe('Support skills exist under the Cursor canonical tree', () => {
 });
 
 describe('add-adapter skill is the in-repo extender contract', () => {
-    it('add-adapter skill exists under the Cursor canonical tree', () => {
-        const relative = '.cursor/skills/add-adapter/SKILL.md';
+    it('add-adapter skill exists under the Claude canonical tree', () => {
+        const relative = '.claude/skills/add-adapter/SKILL.md';
         expect(existsSync(path.join(repoRoot, relative)), `${relative} must exist`).toBe(true);
     });
 
     it('skill is not the stale consumer copy', () => {
-        const content = readExisting('.cursor/skills/add-adapter/SKILL.md');
+        const content = readExisting('.claude/skills/add-adapter/SKILL.md');
         for (const token of addAdapterRequiredSkillTokens) {
             expect(content.includes(token), `add-adapter skill must contain ${token}`).toBe(true);
         }
@@ -586,14 +584,14 @@ describe('add-adapter skill is the in-repo extender contract', () => {
     });
 
     it('skill teaches the seven-step walkthrough and contract guard', () => {
-        const content = readExisting('.cursor/skills/add-adapter/SKILL.md');
+        const content = readExisting('.claude/skills/add-adapter/SKILL.md');
         for (const token of addAdapterWalkthroughTokens) {
             expect(content.includes(token), `add-adapter skill must contain ${token}`).toBe(true);
         }
     });
 
     it('skill names the known question set', () => {
-        const content = readExisting('.cursor/skills/add-adapter/SKILL.md');
+        const content = readExisting('.claude/skills/add-adapter/SKILL.md');
         for (const token of addAdapterQuestionTokens) {
             expect(content.includes(token), `add-adapter skill must contain ${token}`).toBe(true);
         }
@@ -604,7 +602,7 @@ describe('add-adapter skill is the in-repo extender contract', () => {
     });
 
     it('skill packet skeleton owns scope not behaviour', () => {
-        const content = readExisting('.cursor/skills/add-adapter/SKILL.md');
+        const content = readExisting('.claude/skills/add-adapter/SKILL.md');
         expect(content.includes('docs/internal/packets/'), 'must contain docs/internal/packets/').toBe(true);
         expect(content.includes('Depends on:'), 'must contain Depends on:').toBe(true);
         expect(content.includes('Goldilocks'), 'must contain Goldilocks').toBe(true);
@@ -879,7 +877,7 @@ describe('harness-prose TypeScript fence scan includes CommonMark indent', () =>
 
 describe('write-failing-tests no longer warns agents off component-testing', () => {
     it('ignore-this-skill warning is gone', () => {
-        const content = readExisting('.cursor/skills/write-failing-tests/SKILL.md');
+        const content = readExisting('.claude/skills/write-failing-tests/SKILL.md');
         expect(content.includes('Do not follow'), 'write-failing-tests must not contain Do not follow').toBe(false);
         expect(content.includes('Ignore this skill'), 'write-failing-tests must not contain Ignore this skill').toBe(
             false,
@@ -887,7 +885,7 @@ describe('write-failing-tests no longer warns agents off component-testing', () 
     });
 
     it('write-failing-tests closes a rig', () => {
-        const content = readExisting('.cursor/skills/write-failing-tests/SKILL.md');
+        const content = readExisting('.claude/skills/write-failing-tests/SKILL.md');
         expect(content.includes('rig.close()'), 'write-failing-tests must contain rig.close()').toBe(true);
         expect(content.includes('harness.close()'), 'write-failing-tests must not contain harness.close()').toBe(false);
     });
@@ -895,7 +893,7 @@ describe('write-failing-tests no longer warns agents off component-testing', () 
 
 describe('Verifier runs mutation and CRAP', () => {
     it('verify-changes runs the coverage-quality scripts', () => {
-        const content = readExisting('.cursor/skills/verify-changes/SKILL.md');
+        const content = readExisting('.claude/skills/verify-changes/SKILL.md');
         expect(content.includes('test:mutation:changed'), 'verify-changes must contain test:mutation:changed').toBe(
             true,
         );
@@ -906,7 +904,7 @@ describe('Verifier runs mutation and CRAP', () => {
     });
 
     it('spec-to-ship no longer states the missing gate', () => {
-        const content = readExisting('.cursor/skills/spec-to-ship/SKILL.md');
+        const content = readExisting('.claude/skills/spec-to-ship/SKILL.md');
         expect(content.includes('no mutation testing'), 'spec-to-ship must not contain "no mutation testing"').toBe(
             false,
         );
@@ -957,7 +955,7 @@ describe('Spec files no longer defer RD-24153 as a missing gate', () => {
 
 describe('mutation-testing skill is the Stryker how-to', () => {
     it('mutation-testing instructs the current Stryker how-to', () => {
-        const content = readExisting('.cursor/skills/mutation-testing/SKILL.md');
+        const content = readExisting('.claude/skills/mutation-testing/SKILL.md');
         expect(content.includes('test:mutation'), 'mutation-testing must contain test:mutation').toBe(true);
         expect(content.includes('crap:changed'), 'mutation-testing must contain crap:changed').toBe(true);
         expect(
@@ -968,46 +966,46 @@ describe('mutation-testing skill is the Stryker how-to', () => {
     });
 
     it('mutation-testing names the two upstream risks', () => {
-        const content = readExisting('.cursor/skills/mutation-testing/SKILL.md');
+        const content = readExisting('.claude/skills/mutation-testing/SKILL.md');
         expect(content.includes('6192'), 'mutation-testing must contain 6192').toBe(true);
         expect(content.includes('6183'), 'mutation-testing must contain 6183').toBe(true);
     });
 
     it('mutation-testing does not import donor service machinery', () => {
-        const content = readExisting('.cursor/skills/mutation-testing/SKILL.md');
+        const content = readExisting('.claude/skills/mutation-testing/SKILL.md');
         for (const token of ['pnpm crap', 'pnpm verify', 'lefthook'] as const) {
             expect(content.includes(token), `mutation-testing must not contain ${token}`).toBe(false);
         }
     });
 });
 
-describe('Glob-scoped blinkers live under .cursor/rules', () => {
+describe('Glob-scoped blinkers live under .harness/blinkers', () => {
     it('portable blinker files exist', () => {
-        const dir = path.join(repoRoot, '.cursor/rules');
-        expect(existsSync(dir), '.cursor/rules must exist').toBe(true);
+        const dir = path.join(repoRoot, '.harness/blinkers');
+        expect(existsSync(dir), '.harness/blinkers must exist').toBe(true);
         const names = readdirSync(dir);
         for (const file of blinkerFiles) {
-            expect(names, `.cursor/rules must contain ${file}`).toContain(file);
+            expect(names, `.harness/blinkers must contain ${file}`).toContain(file);
         }
     });
 
     it('globbed blinkers cover packages', () => {
         for (const file of globbedBlinkers) {
-            const relative = `.cursor/rules/${file}`;
+            const relative = `.harness/blinkers/${file}`;
             const globs = frontmatterGlobsText(yamlFrontmatter(readExisting(relative)));
             expect(globs.includes('packages/**/*.ts'), `${relative} globs must contain packages/**/*.ts`).toBe(true);
         }
     });
 
     it('commands-over-hand-edits is always-on with no globs', () => {
-        const relative = '.cursor/rules/15-commands-over-hand-edits.mdc';
+        const relative = '.harness/blinkers/15-commands-over-hand-edits.mdc';
         const frontmatter = yamlFrontmatter(readExisting(relative));
         expect(frontmatterScalar(frontmatter, 'alwaysApply'), `${relative} must have alwaysApply: true`).toBe('true');
         expect(frontmatterHasKey(frontmatter, 'globs'), `${relative} must not have a globs: key`).toBe(false);
     });
 
     it('complexity-budget names the four limits and does not invent a hook gate', () => {
-        const content = readExisting('.cursor/rules/complexity-budget.mdc');
+        const content = readExisting('.harness/blinkers/complexity-budget.mdc');
         const lines = content.split('\n');
         expect(
             lines.some((line) => line.includes('complexity') && line.includes('12')),
@@ -1031,16 +1029,16 @@ describe('Glob-scoped blinkers live under .cursor/rules', () => {
     });
 
     it('dropped donor blinkers are absent', () => {
-        const dir = path.join(repoRoot, '.cursor/rules');
+        const dir = path.join(repoRoot, '.harness/blinkers');
         const names = existsSync(dir) ? readdirSync(dir) : [];
         for (const file of droppedBlinkers) {
-            expect(names, `.cursor/rules must not contain ${file}`).not.toContain(file);
+            expect(names, `.harness/blinkers must not contain ${file}`).not.toContain(file);
         }
     });
 
     it('agent and skill prose calls them blinkers', () => {
         const mentioning = trackedMarkdownUnder(blinkerProseDirs).filter((file) =>
-            readUtf8(path.join(repoRoot, file)).includes('.cursor/rules'),
+            readUtf8(path.join(repoRoot, file)).includes('.harness/blinkers'),
         );
         for (const file of mentioning) {
             const content = readUtf8(path.join(repoRoot, file));
@@ -1052,7 +1050,7 @@ describe('Glob-scoped blinkers live under .cursor/rules', () => {
 
 describe('engineering-principles agrees the lint ratchet is on', () => {
     it('engineering-principles does not claim any is off in ESLint', () => {
-        const content = readExisting('.cursor/skills/engineering-principles/SKILL.md');
+        const content = readExisting('.claude/skills/engineering-principles/SKILL.md');
         const withoutTicks = content.replaceAll('`', '');
         expect(
             withoutTicks.includes('@typescript-eslint/no-explicit-any is off'),
@@ -1065,7 +1063,7 @@ describe('engineering-principles agrees the lint ratchet is on', () => {
     });
 
     it('engineering-principles names lint as enforcing the budget', () => {
-        const content = readExisting('.cursor/skills/engineering-principles/SKILL.md');
+        const content = readExisting('.claude/skills/engineering-principles/SKILL.md');
         expect(content.includes('npm run lint'), 'engineering-principles must contain npm run lint').toBe(true);
         expect(content.includes('no git hooks'), 'engineering-principles must contain no git hooks').toBe(true);
         expect(
@@ -1077,7 +1075,7 @@ describe('engineering-principles agrees the lint ratchet is on', () => {
 
 describe('complexity-budget names lint as the enforcer', () => {
     it('complexity-budget names lint as the enforcer', () => {
-        const content = readExisting('.cursor/rules/complexity-budget.mdc');
+        const content = readExisting('.harness/blinkers/complexity-budget.mdc');
         expect(content.includes('npm run lint'), 'complexity-budget must contain npm run lint').toBe(true);
     });
 });
@@ -1099,7 +1097,7 @@ describe('Per-agent files name their skills and do not import donor bugs', () =>
                 expect(content.includes(token), `${relative} must not contain ${token}`).toBe(false);
             }
         }
-        const codeToGreen = readExisting('.cursor/skills/code-to-green/SKILL.md');
+        const codeToGreen = readExisting('.claude/skills/code-to-green/SKILL.md');
         for (const token of coverageQualityGates) {
             expect(codeToGreen.includes(token), `code-to-green must not contain ${token}`).toBe(false);
         }

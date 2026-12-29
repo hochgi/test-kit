@@ -28,12 +28,12 @@
   "default_agent": "spec-to-ship",
   "skills": {
     "paths": [
-      "./.cursor/skills"
+      "./.claude/skills"
     ]
   },
   "agent": {
     "spec-to-ship": {
-      "description": "Orchestrates the @hochgi/test-kit spec→ship pipeline. Phase 1 (spec-author) runs in the main thread; phases 2–5 are delegated via task — test-author → coder → reviewer → verifier. Runner is Vitest at the repo root (`npm run check`). Use for any non-trivial change.",
+      "description": "Orchestrates the @hochgi/test-kit spec→ship pipeline. Phase 1 (spec-author) runs in the main thread; phases 2–5 are delegated via task — test-author → coder → verifier → reviewer. Runner is Vitest at the repo root (`npm run check`). Use for any non-trivial change.",
       "mode": "primary",
       "model": "xai/grok-4.7",
       "permission": {
@@ -53,7 +53,7 @@
     },
     "build": {
       "model": "xai/grok-4.7",
-      "variant": "xhigh"
+      "variant": "high"
     }
   }
 }

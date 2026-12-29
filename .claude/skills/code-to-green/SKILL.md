@@ -4,7 +4,7 @@ description: >-
   Implement production code until the failing Vitest suite is green and the whole
   gate is clean. Use as phase 3 of spec-to-ship, or when asked to "make the tests
   pass" or "grind to green". Does not measure coverage quality — that is
-  phase 5.
+  phase 4.
 ---
 
 # code-to-green — implement until green
@@ -61,13 +61,13 @@ This is a **published package family**. Three things that are cheap to get wrong
 ## Suppressions
 
 Every `eslint-disable`, `@ts-expect-error` and `any` you add is a claim phase 5
-will audit by reading the justification and the diagnostic it names — not by
-mutating the tree. Justify it by the **invariant** that makes it safe, never by
+(the reviewer) will audit by reading the justification and the diagnostic it
+names — not by mutating the tree. Justify it by the **invariant** that makes it safe, never by
 what the tests happen to do. "No test calls this", "the fake is stateless",
 "that value is always 0" all describe a coverage gap wearing an equivalence
 costume — if that is the real reason, **write the test instead.**
 
 ## Handoff
 
-**No approval gate.** Hand straight to the reviewer. Do not open a PR. Report the
+**No approval gate.** Hand straight to the verifier. Do not open a PR. Report the
 green state, the gate output you actually produced, and the files touched.

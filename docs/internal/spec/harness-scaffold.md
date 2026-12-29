@@ -1,9 +1,9 @@
 # Harness scaffold
 
 The directories, model manifest, and sync/drift-check scripts that keep this
-repository's agent harness mirrored across Claude, Cursor, and OpenCode. Skills
-are canonical in `.cursor/skills`; agents and commands are canonical in
-`.claude/`. There are no git hooks — sync and check are npm scripts, and this
+repository's agent harness for Claude Code and OpenCode. Skills, agents, and
+commands are canonical in `.claude/`. OpenCode reads skills in place and
+receives generated agent and command mirrors. There are no git hooks — sync and check are npm scripts, and this
 capability's own tests run them under `npm test`.
 
 Agent, skill, command, and rule _prose_ is not this capability. That is P06
@@ -20,11 +20,11 @@ Folded from the RD-24173 delta, preserved at
 The repository SHALL contain these directories:
 
 - `.harness/`
+- `.harness/blinkers/`
 - `.claude/agents/`, `.claude/commands/`, `.claude/skills/`
-- `.cursor/agents/`, `.cursor/commands/`, `.cursor/rules/`, `.cursor/skills/`
 - `.opencode/agents/`, `.opencode/commands/`
 
-`.github/skills/` and `.agents/skills/` SHALL NOT be added as harness surfaces.
+`.github/skills/`, `.agents/skills/`, and `.cursor/` SHALL NOT be added as harness surfaces.
 
 #### Scenario: required directories exist
 
@@ -33,8 +33,8 @@ The repository SHALL contain these directories:
 
 #### Scenario: dropped Copilot and agents-dot surfaces are absent
 
-- **WHEN** the repository is inspected at `.github/skills` and `.agents/skills`
-- **THEN** neither path exists
+- **WHEN** the repository is inspected at `.github/skills`, `.agents/skills`, and `.cursor`
+- **THEN** none of those paths exist
 
 ### Requirement: Internal docs three-way layout
 
@@ -53,46 +53,47 @@ The tracked file `.harness/models.json` SHALL be the only committed file that
 names vendor model ids or OpenCode provider/model ids for the five pipeline
 phases.
 It SHALL contain an `agents` object with keys `spec-author`, `test-author`,
-`coder`, `reviewer`, `verifier`, each with non-empty string columns `claude`,
-`cursor`, and `opencode`, a JSON boolean `readonly`, and a distinct positive
-integer `phase` (1 through 5 in that agent order). It SHALL contain
-`orchestrator.opencode`. The `opencode` column and `orchestrator.opencode`
-SHALL be OpenCode `<provider>/<model>` ids with no `#`. It SHALL contain
-`opencode_variant`, the OpenCode reasoning variant (`xhigh`) every OpenCode
-agent runs at; OpenCode reads it as a separate `variant` field. `reviewer` and
-`verifier` SHALL have `readonly` true; the other three agents SHALL have
-`readonly` false.
+`coder`, `verifier`, `reviewer`, each with non-empty string columns `claude`
+and `opencode`, a `claude_effort`, an `opencode_variant` (string or null), a
+JSON boolean `readonly`, and a distinct positive integer `phase`. Phases are
+spec-author 1, test-author 2, coder 3, verifier 4, reviewer 5. It SHALL contain
+`orchestrator.opencode` and `orchestrator.opencode_variant`. The `opencode`
+column and `orchestrator.opencode` SHALL be OpenCode `<provider>/<model>` ids
+with no `#`. OpenCode reads `opencode_variant` as a separate `variant` field
+and omits the field when the value is null. `reviewer` and `verifier` SHALL
+have `readonly` true; the other three agents SHALL have `readonly` false.
 
-The three columns SHALL match the donor table:
+The columns SHALL match:
 
-| agent       | claude          | cursor                | opencode     |
-| ----------- | --------------- | --------------------- | ------------ |
-| spec-author | opus            | cursor-grok-4.7-xhigh | xai/grok-4.7 |
-| test-author | claude-opus-4-8 | cursor-grok-4.7-xhigh | xai/grok-4.7 |
-| coder       | opus            | cursor-grok-4.7-xhigh | xai/grok-4.7 |
-| reviewer    | opus            | cursor-grok-4.7-xhigh | xai/grok-4.7 |
-| verifier    | opus            | cursor-grok-4.7-xhigh | xai/grok-4.7 |
+| agent       | claude | claude_effort | opencode                    | opencode_variant |
+| ----------- | ------ | ------------- | --------------------------- | ---------------- |
+| spec-author | opus   | high          | xai/grok-4.7                | high             |
+| test-author | sonnet | high          | xai/grok-4.7                | high             |
+| coder       | sonnet | high          | xai/grok-4.7                | high             |
+| verifier    | haiku  | low           | openrouter/openrouter/free  | null             |
+| reviewer    | opus   | xhigh         | xai/grok-4.7                | xhigh            |
 
-`orchestrator.opencode` SHALL be `xai/grok-4.7`.
+`orchestrator.opencode` SHALL be `xai/grok-4.7` and
+`orchestrator.opencode_variant` SHALL be `xhigh`.
 
-`test-author.claude` SHALL be the deliberate pin `claude-opus-4-8` (not
-`opus`). The manifest SHALL include `rationale["test-author.claude"]` whose
-text states that Opus 4.8 keeps test scope tight and that newer tiers invent
-adjacent scenarios. No other `rationale` key SHALL be present.
+`test-author.claude`, `coder.claude`, and `verifier.claude` differ from the
+column majority (`opus`). Each SHALL have a `rationale["<agent>.claude"]`.
+No other `rationale` key SHALL be present.
 
-#### Scenario: five agents have the donor three columns
+#### Scenario: five agents have the donor columns
 
 - **WHEN** `.harness/models.json` is parsed
-- **THEN** each of the five agents has the claude, cursor, and opencode values
-  in the table above, `orchestrator.opencode` is `xai/grok-4.7`,
-  `opencode_variant` is `xhigh`, phases are 1–5 in agent order, and `readonly` is false, false, false, true, true
+- **THEN** each of the five agents has the values in the table above,
+  `orchestrator.opencode` is `xai/grok-4.7`, `orchestrator.opencode_variant`
+  is `xhigh`, phases are 1–5 as listed, and `readonly` is false, false, false,
+  true, true in agent order
 
 #### Scenario: test-author claude pin is explained
 
 - **WHEN** `.harness/models.json` is parsed
-- **THEN** `agents["test-author"].claude` is `claude-opus-4-8` and
-  `rationale["test-author.claude"]` is a non-empty string or array of strings
-  that mentions `opus` / `4.8` and scope, and `rationale` has no other keys
+- **THEN** `agents["test-author"].claude` is `sonnet` and
+  `rationale` explains `test-author.claude`, `coder.claude`, and
+  `verifier.claude`, and no other rationale key
 
 ### Requirement: Example manifest lets a clone restore models.json
 
@@ -138,36 +139,25 @@ This packet SHALL NOT add husky, lefthook, a `prepare` script, or
 - **THEN** it exits 0 and `git status --porcelain` reports no changes to
   tracked files
 
-### Requirement: Skills fan out byte-identical from Cursor
+### Requirement: Skills live in the Claude canonical tree
 
-`.cursor/skills` is canonical. After a successful `sync-agent-skills`,
-`.claude/skills` SHALL be byte-identical to `.cursor/skills` (aside from
-`.DS_Store`). `check-agent-skills` SHALL exit non-zero when those two trees
-differ. OpenCode SHALL read `.cursor/skills` in place rather than keep a
-third copy.
+`.claude/skills` is canonical. OpenCode SHALL read that directory in place
+rather than keep a second copy. `skills.paths` in `.opencode/opencode.json`
+SHALL be exactly `["./.claude/skills"]`.
 
-#### Scenario: claude skills match cursor skills after check passes
-
-- **WHEN** `check-agent-skills` exits 0
-- **THEN** `.claude/skills` and `.cursor/skills` contain the same relative
-  paths and the same file bytes
-
-#### Scenario: OpenCode skills path is the Cursor canonical dir
+#### Scenario: OpenCode skills path is the Claude canonical dir
 
 - **WHEN** `.opencode/opencode.json` is parsed
-- **THEN** `skills.paths` is exactly `["./.cursor/skills"]`
+- **THEN** `skills.paths` is exactly `["./.claude/skills"]`
 
 ### Requirement: Agents and commands generate from Claude when canonical files exist
 
 `.claude/agents` is canonical for agents. `.claude/commands` is
 canonical for commands. When those directories contain `*.md` files,
-`sync-agent-skills` SHALL write `.cursor/agents` and `.opencode/agents`
-from the agents, and `.cursor/commands` and `.opencode/commands` from
-the commands, using per-tool frontmatter (Cursor schema for Cursor
-agents; OpenCode schema for OpenCode agents; Cursor wording for Cursor
-commands; OpenCode wording for OpenCode commands). `check-agent-skills`
-SHALL regenerate into a temp tree and exit non-zero on drift against
-those four mirrors.
+`sync-agent-skills` SHALL write `.opencode/agents` from the agents and
+`.opencode/commands` from the commands, using OpenCode frontmatter and
+wording. `check-agent-skills` SHALL regenerate into a temp tree and exit
+non-zero on drift against those mirrors.
 
 A canonical `.claude/agents/<name>.md` `model:` frontmatter value SHALL
 equal `agents[name].claude` in the manifest, or `check-agent-skills`
@@ -194,10 +184,10 @@ contradicts any of those live values.
   than `agents[name].claude` in `.harness/models.json`
 - **THEN** `check-agent-skills` exits non-zero
 
-#### Scenario: perturbed Cursor agent mirror fails the check
+#### Scenario: perturbed OpenCode agent mirror fails the check
 
 - **WHEN** a tree has populated canonical Claude agents, a consistent
-  sync has been run, then one generated `.cursor/agents/*.md` file is
+  sync has been run, then one generated `.opencode/agents/*.md` file is
   edited so its bytes differ, and `check-agent-skills` is run
 - **THEN** the process exits non-zero
 
@@ -208,15 +198,15 @@ contradicts any of those live values.
   `.opencode/commands/spec-to-ship.md`, and `check-agent-skills` is run
 - **THEN** the process exits non-zero
 
-### Requirement: Empty Claude canonical dirs do not destroy Cursor bootstrap
+### Requirement: Empty Claude canonical dirs do not destroy OpenCode mirrors
 
 `.claude/agents` and `.claude/commands` MAY contain no `*.md` in a
 fixture or a partial clone. In that case `sync-agent-skills` SHALL NOT
-delete or replace existing `*.md` under `.cursor/agents` or
-`.cursor/commands`.
+delete or replace existing `*.md` under `.opencode/agents` or
+`.opencode/commands`.
 
 On a fixture tree (one that contains `.harness/fixture`),
-`check-agent-skills` SHALL NOT fail solely because those Cursor trees
+`check-agent-skills` SHALL NOT fail solely because those OpenCode trees
 contain files the empty Claude trees would not generate.
 
 On a live-classified tree (one that does not contain `.harness/fixture`),
@@ -230,18 +220,18 @@ contain the files required by harness-prose, so on a consistent live
 tree `check-agent-skills` SHALL compare generated agent and command
 mirrors rather than skip that comparison.
 
-#### Scenario: empty claude agents leave cursor agents in place
+#### Scenario: empty claude agents leave opencode agents in place
 
-- **WHEN** `.claude/agents` has no `*.md` and `.cursor/agents` already
+- **WHEN** `.claude/agents` has no `*.md` and `.opencode/agents` already
   has `*.md` and `sync-agent-skills` is run
-- **THEN** every `*.md` that was in `.cursor/agents` beforehand is
+- **THEN** every `*.md` that was in `.opencode/agents` beforehand is
   still present with the same bytes
 
-#### Scenario: empty claude commands leave cursor commands in place
+#### Scenario: empty claude commands leave opencode commands in place
 
-- **WHEN** `.claude/commands` has no `*.md` and `.cursor/commands`
+- **WHEN** `.claude/commands` has no `*.md` and `.opencode/commands`
   already has `*.md` and `sync-agent-skills` is run
-- **THEN** every `*.md` that was in `.cursor/commands` beforehand is
+- **THEN** every `*.md` that was in `.opencode/commands` beforehand is
   still present with the same bytes
 
 #### Scenario: check passes with empty claude agents and commands
@@ -337,7 +327,7 @@ directories has no `*.md`.
 
 #### Scenario: check-agent-skills checks the invoked script's tree, not cwd's git root
 
-- **WHEN** a fixture tree's `.cursor/skills` and `.claude/skills` differ
+- **WHEN** a fixture tree's `skills.paths` disagrees with `./.claude/skills`
   and that tree's `scripts/check-agent-skills.sh` is invoked with cwd set
   to the live repository working tree
 - **THEN** the process exits non-zero
@@ -346,24 +336,26 @@ directories has no `*.md`.
 
 `.opencode/opencode.json` SHALL exist. Its `model` and `agent.build.model`
 SHALL equal `agents.coder.opencode`. Its `agent["spec-to-ship"].model` SHALL
-equal `orchestrator.opencode`. Its `agent.build.variant` and
-`agent["spec-to-ship"].variant` SHALL equal `opencode_variant`. It SHALL
-declare the `xai` provider model it targets with that variant.
-`check-agent-skills` SHALL exit non-zero when any of those disagree. Every
-generated `.opencode/agents/<name>.md` SHALL carry `model:` from
-`agents.<name>.opencode` and `variant:` from `opencode_variant`.
+equal `orchestrator.opencode`. Its `agent.build.variant` SHALL equal
+`agents.coder.opencode_variant`. Its `agent["spec-to-ship"].variant` SHALL
+equal `orchestrator.opencode_variant`. It SHALL declare the `xai` provider
+model it targets with that variant. `check-agent-skills` SHALL exit non-zero
+when any of those disagree. Every generated `.opencode/agents/<name>.md`
+SHALL carry `model:` from `agents.<name>.opencode`, and `variant:` from
+`agents.<name>.opencode_variant` when that value is not null.
 
 #### Scenario: opencode.json models match the manifest
 
 - **WHEN** `.opencode/opencode.json` and `.harness/models.json` are parsed
-- **THEN** `model` and `agent.build.model` equal `xai/grok-4.7`
-  and `agent["spec-to-ship"].model` equals `xai/grok-4.7`, and both agents
-  carry `variant` `xhigh`
+- **THEN** `model` and `agent.build.model` equal `xai/grok-4.7`,
+  `agent["spec-to-ship"].model` equals `xai/grok-4.7`, `agent.build.variant`
+  is `high`, and `agent["spec-to-ship"].variant` is `xhigh`
 
 #### Scenario: generated OpenCode agents carry the variant
 
 - **WHEN** each `.opencode/agents/<name>.md` frontmatter is read
-- **THEN** it has `model: xai/grok-4.7` and `variant: xhigh`
+- **THEN** its `model` and `variant` match that agent's manifest columns, and
+  the verifier omits `variant`
 
 #### Scenario: opencode.json variant drift fails the check
 
@@ -405,7 +397,7 @@ commands tree contains a symlink.
 
 #### Scenario: symlink under canonical skills fails the check
 
-- **WHEN** `.cursor/skills` contains a symlink and `check-agent-skills` is run
+- **WHEN** `.claude/skills` contains a symlink and `check-agent-skills` is run
 - **THEN** the process exits non-zero
 
 ### Requirement: New TypeScript for this capability is on the root test and format paths
@@ -489,16 +481,16 @@ sequenceDiagram
 
 ## Acceptance mapping
 
-1. The listed `.harness`, `.claude/*`, `.cursor/*`, and `.opencode/*` directories exist; `.github/skills` and `.agents/skills` do not.
+1. The listed `.harness`, `.harness/blinkers`, `.claude/*`, and `.opencode/*` directories exist; `.github/skills`, `.agents/skills`, and `.cursor` do not.
 2. `docs/internal/` has `packets/`, `spec/`, and `archive/`.
-3. `.harness/models.json` has the five agents, donor three-column table, `test-author.claude` = `claude-opus-4-8` with that rationale only, `<provider>/<model>` OpenCode ids, and boolean `readonly`.
+3. `.harness/models.json` has the five agents, the column table above, rationales for the three Claude-tier deviations, `<provider>/<model>` OpenCode ids, and boolean `readonly`.
 4. `.harness/models.example.json` matches `agents` / `orchestrator` / `rationale`; a tree without `models.json` fails `check-agent-skills` with a copy instruction and does not create the file.
 5. Root npm scripts `sync-agent-skills` and `check-agent-skills` exist; the check is read-only; no git hooks are added.
-6. After a passing check, `.claude/skills` is byte-identical to `.cursor/skills`; OpenCode `skills.paths` is `["./.cursor/skills"]`.
-7. When `.claude/agents` has `*.md`, sync+check round-trip the Cursor and OpenCode agent mirrors; a disagreeing Claude `model:` fails the check, and a manifest `agents.*.opencode` alias changed without regenerating `.opencode/commands/spec-to-ship.md` fails the check.
-8. When `.claude/agents` or `.claude/commands` have no `*.md`, sync leaves existing Cursor `*.md` in place; on a fixture tree (`.harness/fixture` present) check still exits 0 if skills/manifest/opencode are consistent, while on a live-classified tree empty canonical agents or commands fail the check.
-9. `.opencode/opencode.json` exists; `model` / `agent.build.model` and `agent["spec-to-ship"].model` are `xai/grok-4.7` with `variant` `xhigh`; generated OpenCode agents carry `variant: xhigh`; model or variant drift fails the check.
-10. Non-boolean `readonly`, unexplained `claude`/`cursor` deviation, and a symlink under canonical skills each fail `check-agent-skills`.
+6. OpenCode `skills.paths` is `["./.claude/skills"]`.
+7. When `.claude/agents` has `*.md`, sync+check round-trip the OpenCode agent mirror; a disagreeing Claude `model:` fails the check, and a manifest `agents.*.opencode` alias changed without regenerating `.opencode/commands/spec-to-ship.md` fails the check.
+8. When `.claude/agents` or `.claude/commands` have no `*.md`, sync leaves existing OpenCode `*.md` in place; on a fixture tree (`.harness/fixture` present) check still exits 0 if skills/manifest/opencode are consistent, while on a live-classified tree empty canonical agents or commands fail the check.
+9. `.opencode/opencode.json` exists; `model` / `agent.build.model` and `agent["spec-to-ship"].model` are `xai/grok-4.7`; build variant is `high` and the orchestrator variant is `xhigh`; generated OpenCode agents carry the per-phase variant (the verifier omits it); model or variant drift fails the check.
+10. Non-boolean `readonly`, unexplained `claude` deviation, and a symlink under canonical skills each fail `check-agent-skills`.
 11. Path-filtering maps `.claude/**`, `.harness/**`, and `.opencode/**` (in addition to the P00 list) onto `build_workspace true`.
 12. The tests for these scenarios run under root `npm test` and are in the root `format:check` glob.
 13. `test/harness-scaffold/harness-scaffold.test.ts` does not pass the live working tree `.claude/agents` or `.claude/commands` to `emptyMarkdownDir`.

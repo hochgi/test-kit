@@ -13,19 +13,18 @@ const ciWorkflowPath = path.join(repoRoot, '.github', 'workflows', 'ci.yml');
 const releaseWorkflowPath = path.join(repoRoot, '.github', 'workflows', 'release.yml');
 const rootLicensePath = path.join(repoRoot, 'LICENSE');
 const vitestConfigPath = path.join(repoRoot, 'vitest.config.ts');
-const componentTestingSkillPath = path.join(repoRoot, '.cursor', 'skills', 'component-testing', 'SKILL.md');
+const componentTestingSkillPath = path.join(repoRoot, '.claude', 'skills', 'component-testing', 'SKILL.md');
 
 const harnessMarkdownDirs = [
-    '.cursor/agents',
-    '.cursor/skills',
-    '.cursor/commands',
-    '.cursor/rules',
     '.claude/agents',
     '.claude/skills',
     '.claude/commands',
+    '.opencode/agents',
+    '.opencode/commands',
+    '.harness/blinkers',
 ] as const;
 
-const specToShipSkillPath = path.join(repoRoot, '.cursor', 'skills', 'spec-to-ship', 'SKILL.md');
+const specToShipSkillPath = path.join(repoRoot, '.claude', 'skills', 'spec-to-ship', 'SKILL.md');
 
 const publishedPackages = [
     'core',
@@ -321,16 +320,21 @@ describe('Gate-describing harness prose names the real gates', () => {
     });
 
     it('spec-to-ship does not defer a markdown linter as a later packet', () => {
-        expect(existsSync(specToShipSkillPath), '.cursor/skills/spec-to-ship/SKILL.md must exist').toBe(true);
+        expect(existsSync(specToShipSkillPath), '.claude/skills/spec-to-ship/SKILL.md must exist').toBe(true);
         const content = readUtf8(specToShipSkillPath);
         expect(content.includes('a later packet'), 'spec-to-ship must not contain "a later packet"').toBe(false);
         expect(
             content.includes('not format-checked or linted by') && content.includes('npm run check'),
             'spec-to-ship must state harness markdown is not format-checked or linted by npm run check',
         ).toBe(true);
-        expect(content.includes('.cursor/**'), 'spec-to-ship must state that .cursor/** still run the check job').toBe(
-            true,
-        );
+        expect(
+            content.includes('.opencode/**'),
+            'spec-to-ship must state that .opencode/** still run the check job',
+        ).toBe(true);
+        expect(
+            content.includes('.harness/**'),
+            'spec-to-ship must state that .harness/** still run the check job',
+        ).toBe(true);
         expect(content.includes('.claude/**'), 'spec-to-ship must state that .claude/** still run the check job').toBe(
             true,
         );
