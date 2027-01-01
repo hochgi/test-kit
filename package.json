@@ -42,7 +42,7 @@
     "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.75.0",
     "@vitest/coverage-istanbul": "^5.1.2",
-    "eslint": "^8.57.0",
+    "eslint": "^10.17.0",
     "expect-type": "^1.1.0",
     "kafkajs": "^2.2.4",
     "mysql2": "^3.26.6",
